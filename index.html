@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniEduOUHCM — Cổng thông tin học vụ & Chương trình đào tạo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .tab-active { border-bottom: 2px solid #0284c7; color: #0284c7; font-weight: 600; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Navbar -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">
+          OU
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900 leading-tight">UniEduOUHCM</h1>
+          <p class="text-xs text-slate-500">Trường Đại học Mở TP. Hồ Chí Minh • Hệ thống Học vụ</p>
+        </div>
+      </div>
+      <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+        <button onclick="switchTab('curriculum')" id="nav-curriculum" class="py-5 tab-active transition">Chương trình đào tạo</button>
+        <button onclick="switchTab('syllabus')" id="nav-syllabus" class="py-5 hover:text-sky-600 transition">Đề cương môn học</button>
+        <button onclick="switchTab('plo')" id="nav-plo" class="py-5 hover:text-sky-600 transition">Mục tiêu & Chuẩn đầu ra</button>
+        <button onclick="switchTab('planner')" id="nav-planner" class="py-5 hover:text-sky-600 transition">Tính tín chỉ & GPA</button>
+      </nav>
+    </div>
+    <!-- Mobile nav -->
+    <div class="flex md:hidden border-t border-slate-100 overflow-x-auto px-4 gap-4 text-xs font-medium text-slate-600 bg-white">
+      <button onclick="switchTab('curriculum')" id="mnav-curriculum" class="py-3 whitespace-nowrap tab-active">CTĐT</button>
+      <button onclick="switchTab('syllabus')" id="mnav-syllabus" class="py-3 whitespace-nowrap">Đề cương</button>
+      <button onclick="switchTab('plo')" id="mnav-plo" class="py-3 whitespace-nowrap">PLO / PO</button>
+      <button onclick="switchTab('planner')" id="mnav-planner" class="py-3 whitespace-nowrap">Tính tín chỉ & GPA</button>
+    </div>
+  </header>
+
+  <!-- Hero Banner -->
+  <section class="bg-gradient-to-r from-sky-700 via-sky-600 to-blue-700 text-white py-8">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <span class="inline-block px-3 py-1 rounded-full bg-white/15 text-xs font-medium mb-2">
+            Khoa Kinh Tế và Quản Lý Công • Mã ngành: 7310101
+          </span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Ngành Kinh Tế (Economics)</h2>
+          <p class="text-sky-100 text-sm mt-1 max-w-2xl">
+            Tổng hợp chương trình đào tạo chính quy (129 tín chỉ • 11 học kỳ chuẩn), đề cương chi tiết các học phần và công cụ theo dõi tiến độ học tập.
+          </p>
+        </div>
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-white/10 backdrop-blur rounded-xl px-4 py-3">
+            <div class="text-xl font-bold">129</div>
+            <div class="text-[11px] text-sky-100">Tổng tín chỉ</div>
+          </div>
+          <div class="bg-white/10 backdrop-blur rounded-xl px-4 py-3">
+            <div class="text-xl font-bold">11</div>
+            <div class="text-[11px] text-sky-100">Học kỳ chuẩn</div>
+          </div>
+          <div class="bg-white/10 backdrop-blur rounded-xl px-4 py-3">
+            <div class="text-xl font-bold">12</div>
+            <div class="text-[11px] text-sky-100">Chuẩn PLO</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+
+    <!-- TAB 1: CURRICULUM -->
+    <div id="tab-curriculum" class="space-y-6">
+      <!-- Structure summary cards -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-sky-600">Giáo dục đại cương</span>
+            <span class="text-xs font-medium bg-sky-50 text-sky-700 px-2.5 py-0.5 rounded-full">31.8%</span>
+          </div>
+          <div class="text-2xl font-bold text-slate-900 mt-2">41 Tín chỉ</div>
+          <p class="text-xs text-slate-500 mt-1">Bắt buộc: 38 TC • Tự chọn: 3 TC</p>
+        </div>
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Giáo dục chuyên nghiệp</span>
+            <span class="text-xs font-medium bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full">60.5%</span>
+          </div>
+          <div class="text-2xl font-bold text-slate-900 mt-2">78 Tín chỉ</div>
+          <p class="text-xs text-slate-500 mt-1">Cơ sở, Ngành, Chuyên ngành & Bổ trợ</p>
+        </div>
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">Thực tập & Tốt nghiệp</span>
+            <span class="text-xs font-medium bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded-full">7.7%</span>
+          </div>
+          <div class="text-2xl font-bold text-slate-900 mt-2">10 Tín chỉ</div>
+          <p class="text-xs text-slate-500 mt-1">Thực tập TN: 4 TC • Khóa luận/Môn thay thế: 6 TC</p>
+        </div>
+      </div>
+
+      <!-- Filter & Search -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3 items-center justify-between">
+        <input id="searchInput" type="text" oninput="renderCourses()" placeholder="Tìm theo tên môn học hoặc mã môn (VD: MATH1314, Kinh tế vi mô)..." class="w-full sm:w-96 px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500">
+        <div class="flex gap-2 w-full sm:w-auto">
+          <select id="groupFilter" onchange="renderCourses()" class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 w-full sm:w-auto">
+            <option value="ALL">Tất cả khối kiến thức</option>
+            <option value="Đại cương">Kiến thức giáo dục đại cương</option>
+            <option value="Cơ sở ngành">Kiến thức cơ sở ngành</option>
+            <option value="Chuyên ngành">Kiến thức chuyên ngành</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Course Table -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
+                <th class="py-3.5 px-4">Mã môn</th>
+                <th class="py-3.5 px-4">Tên môn học (Việt / Anh)</th>
+                <th class="py-3.5 px-4">Khối kiến thức</th>
+                <th class="py-3.5 px-4 text-center">Tín chỉ</th>
+                <th class="py-3.5 px-4">Hình thức</th>
+                <th class="py-3.5 px-4 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="courseTableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: SYLLABUS -->
+    <div id="tab-syllabus" class="hidden space-y-6">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-4 gap-2">
+          <div>
+            <span class="text-xs font-semibold text-sky-600 uppercase">Đề cương chi tiết môn học • Ban Cơ bản</span>
+            <h3 class="text-xl font-bold text-slate-900 mt-0.5">GIẢI TÍCH (CALCULUS) — MATH1314</h3>
+            <p class="text-xs text-slate-500 mt-1">Giảng viên phụ trách: Trịnh Thị Thanh Hải (hai.ttt@ou.edu.vn) • Phương thức: Kết hợp (Blended)</p>
+          </div>
+          <span class="inline-flex items-center px-3 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
+            3 Tín chỉ (2 LT + 1 TH • 90 tiết tự học)
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 my-6">
+          <div class="p-4 rounded-lg bg-slate-50 border border-slate-200">
+            <div class="text-xs font-semibold text-slate-500">ĐÁNH GIÁ QUÁ TRÌNH (20%)</div>
+            <p class="text-sm font-semibold text-slate-800 mt-1">Chuyên cần & LMS</p>
+            <p class="text-xs text-slate-600 mt-1">10% chuyên cần tại lớp + 10% học tập và trắc nghiệm trên LMS.</p>
+          </div>
+          <div class="p-4 rounded-lg bg-slate-50 border border-slate-200">
+            <div class="text-xs font-semibold text-slate-500">ĐÁNH GIÁ GIỮA KỲ (30%)</div>
+            <p class="text-sm font-semibold text-slate-800 mt-1">Trắc nghiệm tại lớp</p>
+            <p class="text-xs text-slate-600 mt-1">Kiểm tra kiến thức chương 1–5 vào tuần học thứ 8.</p>
+          </div>
+          <div class="p-4 rounded-lg bg-slate-50 border border-slate-200">
+            <div class="text-xs font-semibold text-slate-500">ĐÁNH GIÁ CUỐI KỲ (50%)</div>
+            <p class="text-sm font-semibold text-slate-800 mt-1">Thi tập trung</p>
+            <p class="text-xs text-slate-600 mt-1">Trắc nghiệm 25 câu trong 75 phút (Được sử dụng tài liệu).</p>
+          </div>
+        </div>
+
+        <h4 class="font-bold text-slate-800 text-sm mb-3">Nội dung các chương học</h4>
+        <div class="space-y-2.5 text-sm">
+          <div class="p-3.5 rounded-lg border border-slate-200 flex justify-between items-center">
+            <div>
+              <span class="font-semibold text-slate-900">Chương 1: Phép tính vi phân hàm một biến</span>
+              <p class="text-xs text-slate-500 mt-0.5">Hàm số, đạo hàm hàm ẩn/tham số, khai triển Taylor – MacLaurin.</p>
+            </div>
+            <span class="text-xs font-medium text-slate-500">Tuần 1–2</span>
+          </div>
+          <div class="p-3.5 rounded-lg border border-slate-200 flex justify-between items-center">
+            <div>
+              <span class="font-semibold text-slate-900">Chương 2: Tích phân</span>
+              <p class="text-xs text-slate-500 mt-0.5">Nguyên hàm, công thức Newton-Leibniz, đổi biến, từng phần và tích phân suy rộng.</p>
+            </div>
+            <span class="text-xs font-medium text-slate-500">Tuần 2–3</span>
+          </div>
+          <div class="p-3.5 rounded-lg border border-slate-200 flex justify-between items-center">
+            <div>
+              <span class="font-semibold text-slate-900">Chương 3: Phương trình vi phân</span>
+              <p class="text-xs text-slate-500 mt-0.5">Phương trình vi phân tách biến và phương trình vi phân tuyến tính cấp 1.</p>
+            </div>
+            <span class="text-xs font-medium text-slate-500">Tuần 3–4</span>
+          </div>
+          <div class="p-3.5 rounded-lg border border-slate-200 flex justify-between items-center">
+            <div>
+              <span class="font-semibold text-slate-900">Chương 4: Hàm nhiều biến</span>
+              <p class="text-xs text-slate-500 mt-0.5">Đạo hàm riêng, vi phân toàn phần, cực trị địa phương và cực trị có điều kiện.</p>
+            </div>
+            <span class="text-xs font-medium text-slate-500">Tuần 5–6</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: PLO / PO -->
+    <div id="tab-plo" class="hidden space-y-6">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <h3 class="text-lg font-bold text-slate-900 mb-4">Mục tiêu đào tạo (Programme Objectives - PO)</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 rounded-xl bg-sky-50/60 border border-sky-100">
+            <span class="text-xs font-bold text-sky-700">PO1 & PO2 — Kiến thức</span>
+            <p class="text-sm text-slate-700 mt-1">Trang bị kiến thức nền tảng về tự nhiên, xã hội, con người cùng kiến thức lý thuyết và thực tiễn chuyên sâu ngành Kinh tế.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-indigo-50/60 border border-indigo-100">
+            <span class="text-xs font-bold text-indigo-700">PO3 — Kỹ năng</span>
+            <p class="text-sm text-slate-700 mt-1">Phát triển kỹ năng nhận thức, thực hành nghề nghiệp và giao tiếp ứng xử trong môi trường kinh tế hội nhập.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-emerald-50/60 border border-emerald-100 md:col-span-2">
+            <span class="text-xs font-bold text-emerald-700">PO4 & PO5 — Mức tự chủ và trách nhiệm</span>
+            <p class="text-sm text-slate-700 mt-1">Năng lực làm việc độc lập, theo nhóm, chịu trách nhiệm cá nhân, tuân thủ pháp luật, đạo đức nghề nghiệp và phục vụ cộng đồng.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <h3 class="text-lg font-bold text-slate-900 mb-4">Chuẩn đầu ra chương trình (PLO1 – PLO12)</h3>
+        <div id="ploGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm"></div>
+      </div>
+    </div>
+
+    <!-- TAB 4: GPA & CREDIT PLANNER -->
+    <div id="tab-planner" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-bold text-slate-900">Bảng tính điểm tích lũy (Thang điểm 10 & Hệ 4)</h3>
+            <button onclick="addGradeRow()" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg transition">
+              + Thêm học phần
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead>
+                <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                  <th class="py-2.5 pr-3">Tên học phần</th>
+                  <th class="py-2.5 px-3 w-24">Tín chỉ</th>
+                  <th class="py-2.5 px-3 w-28">Điểm (Hệ 10)</th>
+                  <th class="py-2.5 pl-3 text-right">Xóa</th>
+                </tr>
+              </thead>
+              <tbody id="gradeRows" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col justify-between">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900 mb-4">Kết quả tổng hợp</h3>
+            <div class="space-y-4">
+              <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-xs text-slate-500">Tổng tín chỉ đã tính</div>
+                <div id="statCredits" class="text-2xl font-extrabold text-slate-900 mt-0.5">0 / 129 TC</div>
+              </div>
+              <div class="p-4 rounded-xl bg-sky-50 border border-sky-200">
+                <div class="text-xs text-sky-700 font-medium">Điểm trung bình tích lũy (Hệ 10)</div>
+                <div id="statGpa10" class="text-3xl font-extrabold text-sky-700 mt-0.5">0.00</div>
+              </div>
+              <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div class="text-xs text-indigo-700 font-medium">Điểm trung bình quy đổi (Hệ 4)</div>
+                <div id="statGpa4" class="text-3xl font-extrabold text-indigo-700 mt-0.5">0.00</div>
+              </div>
+            </div>
+          </div>
+          <p class="text-xs text-slate-400 mt-6">
+            * Quy đổi tham khảo theo Quy chế đào tạo tín chỉ Trường Đại học Mở TP. Hồ Chí Minh.
+          </p>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="bg-white border-t border-slate-200 py-6 mt-12">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2">
+      <span>© 2026 UniEduOUHCM — Cổng thông tin học vụ sinh viên ĐH Mở TP.HCM</span>
+      <span>Dữ liệu chương trình đào tạo ngành Kinh tế (Mã ngành: 7310101)</span>
+    </div>
+  </footer>
+
+  <script>
+    const courses = [
+      { code: "POLI03010", name: "Triết học Mác - Lênin", en: "Marxist-Leninist Philosophy", group: "Đại cương", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "POLI02010", name: "Kinh tế chính trị Mác - Lênin", en: "Marxist-Leninist Political Economics", group: "Đại cương", credits: 2, mode: "Kết hợp (Blended)" },
+      { code: "POLI02020", name: "Chủ nghĩa Xã hội khoa học", en: "Scientific Socialism", group: "Đại cương", credits: 2, mode: "Kết hợp (Blended)" },
+      { code: "POLI02030", name: "Lịch sử Đảng Cộng sản Việt Nam", en: "History of Vietnamese Communist Party", group: "Đại cương", credits: 2, mode: "Kết hợp (Blended)" },
+      { code: "POLI02040", name: "Tư tưởng Hồ Chí Minh", en: "Ho Chi Minh’s Ideology", group: "Đại cương", credits: 2, mode: "Kết hợp (Blended)" },
+      { code: "GLAW03220", name: "Pháp luật đại cương", en: "Introduction to Law", group: "Đại cương", credits: 3, mode: "Trực tiếp" },
+      { code: "MATH1314", name: "Giải tích", en: "Calculus", group: "Đại cương", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "MATH1313", name: "Đại số tuyến tính", en: "Linear Algebra", group: "Đại cương", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "ADOI03010", name: "Tin học văn phòng nâng cao", en: "Advanced Office Informatics", group: "Đại cương", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "ECON1301", name: "Kinh tế Vi mô", en: "Microeconomics", group: "Cơ sở ngành", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "ECON1302", name: "Kinh tế Vĩ mô", en: "Macroeconomics", group: "Cơ sở ngành", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "MATH1315", name: "Xác suất và thống kê", en: "Probability and Statistics", group: "Cơ sở ngành", credits: 3, mode: "Kết hợp (Blended)" },
+      { code: "ECON2304", name: "Kinh tế lượng", en: "Econometrics", group: "Cơ sở ngành", credits: 3, mode: "Trực tiếp" },
+      { code: "ECON2303", name: "Kinh tế quốc tế", en: "International Economics", group: "Chuyên ngành", credits: 3, mode: "Trực tiếp" },
+      { code: "ECON3301", name: "Kinh tế phát triển", en: "Development Economics", group: "Chuyên ngành", credits: 3, mode: "Trực tiếp" },
+      { code: "INBU03060", name: "Quản trị xuất nhập khẩu", en: "Import - Export Management", group: "Chuyên ngành", credits: 3, mode: "Trực tiếp" },
+      { code: "INBU03080", name: "Đầu tư quốc tế", en: "International Investment", group: "Chuyên ngành", credits: 3, mode: "Trực tiếp" },
+      { code: "FIBA03060", name: "Tài chính quốc tế", en: "International Finance", group: "Chuyên ngành", credits: 3, mode: "Trực tiếp" },
+      { code: "ECON03220", name: "Kinh tế bất động sản", en: "Real Estate Economics", group: "Chuyên ngành", credits: 3, mode: "Trực tiếp" }
+    ];
+
+    const plos = [
+      { code: "PLO1", text: "Vận dụng kiến thức cơ bản về toán, tin học và khoa học tự nhiên làm nền tảng phân tích dữ liệu, mô hình hóa." },
+      { code: "PLO2", text: "Vận dụng kiến thức chính trị, pháp luật, kinh tế và khoa học xã hội để phân tích các vấn đề kinh tế – xã hội." },
+      { code: "PLO3", text: "Áp dụng kiến thức cơ bản của kinh tế học nhằm nhận diện và phân tích các hiện tượng kinh tế." },
+      { code: "PLO4", text: "Áp dụng kiến thức cơ sở ngành để giải quyết các vấn đề chuyên môn trong sản xuất, kinh doanh và đầu tư." },
+      { code: "PLO5", text: "Áp dụng kiến thức chuyên ngành sâu (Kinh tế học, Kinh tế quốc tế, Kinh tế đầu tư, Kinh doanh BĐS)." },
+      { code: "PLO6", text: "Vận dụng kiến thức liên ngành và bổ trợ để nâng cao hiệu quả giải quyết các vấn đề chuyên môn." },
+      { code: "PLO7", text: "Nhận diện, phân tích và giải quyết các vấn đề phức tạp thông qua tư duy phản biện và công cụ chuyên môn." },
+      { code: "PLO8", text: "Thực hành nghề nghiệp: thu thập, xử lý dữ liệu, lập kế hoạch, đánh giá và đề xuất giải pháp kinh tế." },
+      { code: "PLO9", text: "Kỹ năng giao tiếp hiệu quả, trình bày thông tin chuyên môn và làm việc trong môi trường đa văn hóa." },
+      { code: "PLO10", text: "Làm việc độc lập và theo nhóm trong điều kiện thay đổi, thích ứng với các môi trường nghề nghiệp." },
+      { code: "PLO11", text: "Tổ chức, quản lý công việc, chủ động học tập suốt đời và phát triển năng lực chuyên môn." },
+      { code: "PLO12", text: "Thể hiện ý thức trách nhiệm, đạo đức nghề nghiệp, tác phong chuyên nghiệp và tuân thủ pháp luật." }
+    ];
+
+    let grades = [
+      { name: "Giải tích (MATH1314)", credits: 3, score: 8.5 },
+      { name: "Kinh tế Vi mô (ECON1301)", credits: 3, score: 8.2 },
+      { name: "Triết học Mác - Lênin (POLI03010)", credits: 3, score: 7.8 }
+    ];
+
+    function switchTab(tab) {
+      ['curriculum', 'syllabus', 'plo', 'planner'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
+        const nav = document.getElementById('nav-' + t);
+        const mnav = document.getElementById('mnav-' + t);
+        if (nav) nav.classList.toggle('tab-active', t === tab);
+        if (mnav) mnav.classList.toggle('tab-active', t === tab);
+      });
+    }
+
+    function renderCourses() {
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const grp = document.getElementById('groupFilter').value;
+      const tbody = document.getElementById('courseTableBody');
+      const filtered = courses.filter(c => {
+        const matchText = c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q) || c.en.toLowerCase().includes(q);
+        const matchGroup = grp === 'ALL' || c.group === grp;
+        return matchText && matchGroup;
+      });
+
+      tbody.innerHTML = filtered.map(c => `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="py-3.5 px-4 font-mono text-xs font-semibold text-sky-700">${c.code}</td>
+          <td class="py-3.5 px-4">
+            <div class="font-medium text-slate-900">${c.name}</div>
+            <div class="text-xs text-slate-400">${c.en}</div>
+          </td>
+          <td class="py-3.5 px-4">
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">${c.group}</span>
+          </td>
+          <td class="py-3.5 px-4 text-center font-semibold text-slate-800">${c.credits}</td>
+          <td class="py-3.5 px-4 text-xs text-slate-600">${c.mode}</td>
+          <td class="py-3.5 px-4 text-right">
+            <button onclick="addToPlanner('${c.name} (${c.code})', ${c.credits})" class="text-xs font-medium text-sky-600 hover:text-sky-800">
+              + Tính GPA
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function renderPLOs() {
+      document.getElementById('ploGrid').innerHTML = plos.map(p => `
+        <div class="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 flex gap-3">
+          <span class="px-2 py-0.5 h-fit rounded bg-sky-600 text-white text-xs font-bold">${p.code}</span>
+          <p class="text-slate-700 leading-relaxed">${p.text}</p>
+        </div>
+      `).join('');
+    }
+
+    function scoreToGpa4(s) {
+      if (s >= 8.5) return 4.0;
+      if (s >= 8.0) return 3.5;
+      if (s >= 7.0) return 3.0;
+      if (s >= 6.5) return 2.5;
+      if (s >= 5.5) return 2.0;
+      if (s >= 5.0) return 1.5;
+      if (s >= 4.0) return 1.0;
+      return 0.0;
+    }
+
+    function renderGrades() {
+      const tbody = document.getElementById('gradeRows');
+      tbody.innerHTML = grades.map((g, idx) => `
+        <tr>
+          <td class="py-2.5 pr-3">
+            <input type="text" value="${g.name}" onchange="grades[${idx}].name=this.value" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-md text-sm">
+          </td>
+          <td class="py-2.5 px-3">
+            <input type="number" min="1" max="10" value="${g.credits}" onchange="grades[${idx}].credits=Number(this.value);calcGPA()" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-md text-sm">
+          </td>
+          <td class="py-2.5 px-3">
+            <input type="number" step="0.1" min="0" max="10" value="${g.score}" onchange="grades[${idx}].score=Number(this.value);calcGPA()" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-md text-sm">
+          </td>
+          <td class="py-2.5 pl-3 text-right">
+            <button onclick="grades.splice(${idx},1);renderGrades()" class="text-xs text-rose-500 hover:text-rose-700 font-medium">Xóa</button>
+          </td>
+        </tr>
+      `).join('');
+      calcGPA();
+    }
+
+    function addGradeRow() {
+      grades.push({ name: "Môn học mới", credits: 3, score: 8.0 });
+      renderGrades();
+    }
+
+    function addToPlanner(name, credits) {
+      grades.push({ name, credits, score: 8.0 });
+      renderGrades();
+      switchTab('planner');
+    }
+
+    function calcGPA() {
+      let totalC = 0, sum10 = 0, sum4 = 0;
+      grades.forEach(g => {
+        const c = Number(g.credits) || 0;
+        const s = Math.min(10, Math.max(0, Number(g.score) || 0));
+        totalC += c;
+        sum10 += s * c;
+        sum4 += scoreToGpa4(s) * c;
+      });
+      document.getElementById('statCredits').textContent = `${totalC} / 129 TC`;
+      document.getElementById('statGpa10').textContent = totalC ? (sum10 / totalC).toFixed(2) : "0.00";
+      document.getElementById('statGpa4').textContent = totalC ? (sum4 / totalC).toFixed(2) : "0.00";
+    }
+
+    renderCourses();
+    renderPLOs();
+    renderGrades();
+  </script>
+</body>
+</html>
