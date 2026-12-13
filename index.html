@@ -129,6 +129,7 @@
     let auth = null;
     let currentCloudUser = null;
     let unsubscribeRoom = null;
+    let isApplyingRemoteState = false;
 
     async function initCloudSync() {
       try {
@@ -181,7 +182,7 @@
             if (!cleanCode) return;
             const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'unimaster_invite_rooms', cleanCode);
             unsubscribeRoom = onSnapshot(roomRef, (snap) => {
-              if (!snap.exists()) return;
+              if (!snap.exists() || isApplyingRemoteState) return;
               const data = snap.data();
               if (data && data.payloadJson && data.ownerUid !== currentCloudUser.uid) {
                 try {
@@ -1808,9 +1809,50 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
     }
 
     function getDirectLinkUrl() {
-      const base = window.location.href.split('#')[0];
+      const fallbackBase = 'https://ghdjdjdjkfj.github.io/UniEduOUHCM1/';
+      const rawHref = (window.location && window.location.href) ? window.location.href : '';
+      const base = rawHref.startsWith('http') ? rawHref.split('#')[0] : fallbackBase;
       const code = sanitizeInviteCode(appState.inviteCode || 'OU-POLI2026');
-      return `${base}#subject=${encodeURIComponent(appState.activeSubjectId)}&tab=${encodeURIComponent(appState.activeTab)}&invite=${encodeURIComponent(code)}`;
+      let packed = '';
+      try {
+        const compactState = {
+          inviteCode: code,
+          activeSubjectId: appState.activeSubjectId,
+          activeTab: appState.activeTab,
+          subjects: appState.subjects
+        };
+        const jsonBytes = new TextEncoder().encode(JSON.stringify(compactState));
+        let binStr = '';
+        for (let i = 0; i < jsonBytes.length; i++) {
+          binStr += String.fromCharCode(jsonBytes[i]);
+        }
+        // Chỉ nhúng dữ liệu vào link khi gọn (< 28KB) để tránh trình duyệt cắt URL dài
+        if (binStr.length < 28000) {
+          packed = btoa(binStr).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+      } catch (_) {}
+      const dataPart = packed ? `&data=${encodeURIComponent(packed)}` : '';
+      return `${base}#subject=${encodeURIComponent(appState.activeSubjectId)}&tab=${encodeURIComponent(appState.activeTab)}&invite=${encodeURIComponent(code)}${dataPart}`;
+    }
+
+    function decodeSharedDataFromHash(encodedStr) {
+      if (!encodedStr) return null;
+      try {
+        const b64 = decodeURIComponent(encodedStr).replace(/-/g, '+').replace(/_/g, '/');
+        const padLen = (4 - (b64.length % 4)) % 4;
+        const padded = b64 + '='.repeat(padLen);
+        const binStr = atob(padded);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        const jsonText = new TextDecoder().decode(bytes);
+        const parsed = JSON.parse(jsonText);
+        if (parsed && Array.isArray(parsed.subjects) && parsed.subjects.length > 0) {
+          return parsed;
+        }
+      } catch (_) {}
+      return null;
     }
 
     function updateDirectLinkUI() {
@@ -1831,11 +1873,8 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
       if (shareBox) shareBox.textContent = url;
 
       try {
-        window.history.replaceState(
-          null,
-          '',
-          `#subject=${encodeURIComponent(appState.activeSubjectId)}&tab=${encodeURIComponent(appState.activeTab)}&invite=${encodeURIComponent(code)}`
-        );
+        const hashOnly = url.includes('#') ? url.slice(url.indexOf('#')) : `#subject=${encodeURIComponent(appState.activeSubjectId)}&tab=${encodeURIComponent(appState.activeTab)}&invite=${encodeURIComponent(code)}`;
+        window.history.replaceState(null, '', hashOnly);
       } catch (_) {}
     }
 
@@ -1871,8 +1910,69 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
       }
       const cloudReady = Boolean(window.UniMasterCloud && window.UniMasterCloud.isReady());
       el.textContent = cloudReady
-        ? 'Đã kết nối đồng bộ theo mã giới thiệu'
-        : 'Chế độ link mã mời & sao lưu JSON (sẵn sàng trên GitHub Pages)';
+        ? 'Sẵn sàng đồng bộ trực tiếp & link mã mời'
+        : 'Chế độ link mã mời tự mang dữ liệu & JSON (GitHub Pages)';
+    }
+
+    function applyCustomInviteCode(rawCode, notifyMsg) {
+      const cleanCode = sanitizeInviteCode(rawCode);
+      appState.inviteCode = cleanCode;
+      saveState();
+      refreshAllUI();
+      updateInviteSyncStatus();
+      if (window.UniMasterCloud && window.UniMasterCloud.isReady()) {
+        window.UniMasterCloud.subscribeRoom(cleanCode, (remoteState) => {
+          if (remoteState && Array.isArray(remoteState.subjects) && remoteState.subjects.length > 0) {
+            isApplyingRemoteState = true;
+            appState = { ...appState, ...remoteState, inviteCode: cleanCode };
+            saveState();
+            refreshAllUI();
+            isApplyingRemoteState = false;
+            showToast(`Đã cập nhật dữ liệu mới nhất từ mã ${cleanCode}!`, 'info');
+          }
+        });
+      }
+      if (notifyMsg) showToast(notifyMsg, 'success');
+    }
+
+    async function pushCurrentStateToInviteCode() {
+      const cleanCode = sanitizeInviteCode(appState.inviteCode || 'OU-POLI2026');
+      appState.inviteCode = cleanCode;
+      saveState();
+      updateDirectLinkUI();
+      copyDirectLink();
+      if (window.UniMasterCloud && window.UniMasterCloud.isReady()) {
+        const ok = await window.UniMasterCloud.pushRoomState(cleanCode, appState);
+        if (ok) {
+          updateInviteSyncStatus(`Đã đồng bộ mã ${cleanCode} & sao chép link`);
+          showToast(`Đã lưu dữ liệu mã ${cleanCode} và sao chép link mời cho bạn bè!`, 'success');
+          return;
+        }
+      }
+      updateInviteSyncStatus(`Đã tạo link kèm mã ${cleanCode}`);
+      showToast(`Đã tạo & sao chép link kèm mã ${cleanCode} (bạn bè mở link sẽ nhận ngay dữ liệu)!`, 'success');
+    }
+
+    async function pullStateFromInviteCode(targetCode) {
+      const cleanCode = sanitizeInviteCode(targetCode || appState.inviteCode);
+      appState.inviteCode = cleanCode;
+      saveState();
+      updateDirectLinkUI();
+
+      if (window.UniMasterCloud && window.UniMasterCloud.isReady()) {
+        const remote = await window.UniMasterCloud.pullRoomState(cleanCode);
+        if (remote && Array.isArray(remote.subjects) && remote.subjects.length > 0) {
+          isApplyingRemoteState = true;
+          appState = { ...appState, ...remote, inviteCode: cleanCode };
+          saveState();
+          refreshAllUI();
+          isApplyingRemoteState = false;
+          updateInviteSyncStatus(`Đã tải dữ liệu từ mã ${cleanCode}`);
+          showToast(`Đã tham gia & tải dữ liệu từ mã giới thiệu ${cleanCode}!`, 'success');
+          return;
+        }
+      }
+      showToast(`Đã chuyển sang mã ${cleanCode}. Nếu bạn bè gửi link kèm dữ liệu, link sẽ tự nạp khi mở!`, 'info');
     }
 
     function applyCustomInviteCode(rawCode, notifyMsg) {
@@ -2016,15 +2116,29 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
       const hash = window.location.hash || '';
       if (!hash.startsWith('#')) return;
       const params = new URLSearchParams(hash.slice(1));
+      const sharedDataRaw = params.get('data');
+      const invite = params.get('invite');
       const subjId = params.get('subject');
       const tab = params.get('tab');
-      const invite = params.get('invite');
 
-      if (subjId && appState.subjects.some((s) => s.id === subjId)) {
-        appState.activeSubjectId = subjId;
+      if (sharedDataRaw) {
+        const decoded = decodeSharedDataFromHash(sharedDataRaw);
+        if (decoded) {
+          appState = {
+            ...appState,
+            ...decoded,
+            inviteCode: sanitizeInviteCode(invite || decoded.inviteCode || appState.inviteCode || 'OU-POLI2026')
+          };
+          saveState();
+          showToast(`Đã tự động nạp dữ liệu chia sẻ (Mã: ${appState.inviteCode})!`, 'success');
+        }
       }
+
       if (invite) {
         appState.inviteCode = sanitizeInviteCode(invite);
+      }
+      if (subjId && appState.subjects.some((s) => s.id === subjId)) {
+        appState.activeSubjectId = subjId;
       }
       if (tab) {
         appState.activeTab = tab;
@@ -3880,9 +3994,11 @@ Giải thích: Giá trị hàng hóa gồm tư bản bất biến (c), tư bản
       if (window.UniMasterCloud && window.UniMasterCloud.isReady()) {
         window.UniMasterCloud.subscribeRoom(code, (remoteState) => {
           if (remoteState && Array.isArray(remoteState.subjects) && remoteState.subjects.length > 0) {
-            appState = { ...remoteState, inviteCode: code };
+            isApplyingRemoteState = true;
+            appState = { ...appState, ...remoteState, inviteCode: code };
             saveState();
             refreshAllUI();
+            isApplyingRemoteState = false;
           }
         });
       }
