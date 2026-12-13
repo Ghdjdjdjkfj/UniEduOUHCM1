@@ -1946,33 +1946,1742 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
 
     // =========================================================================
     // 4. ĐIỀU HƯỚNG TAB & QUẢN LÝ MÔN HỌC
-// ... existing code ... -->
+    // =========================================================================
+    function switchTab(tabName) {
+      const validTabs = [
+        'overview',
+        'chapters',
+        'questions',
+        'exam',
+        'flashcards',
+        'calculator',
+        'scratchpad',
+        'present10s',
+        'backup'
+      ];
+      const nextTab = validTabs.includes(tabName) ? tabName : 'overview';
+      appState.activeTab = nextTab;
+
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.id !== `tab-${nextTab}`);
+      });
+
+      document.querySelectorAll('.nav-tab').forEach((btn) => {
+        const active = btn.dataset.tab === nextTab;
+        btn.className = active
+          ? 'nav-tab shrink-0 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white shadow-xs transition cursor-pointer whitespace-nowrap'
+          : 'nav-tab shrink-0 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer whitespace-nowrap';
+      });
+
+      if (nextTab === 'scratchpad') {
+        requestAnimationFrame(() => resizeScratchCanvas());
+      } else if (nextTab === 'flashcards') {
+        renderFlashcardView();
+      } else if (nextTab === 'backup') {
+        const preview = document.getElementById('backupJsonPreview');
+        if (preview) preview.value = JSON.stringify(appState, null, 2);
+      }
+
+      updateDirectLinkUI();
+      saveState();
+    }
+
+    function parseUrlHashParams() {
+      const hash = window.location.hash || '';
+      if (!hash.startsWith('#')) return;
+      const params = new URLSearchParams(hash.slice(1));
+      const subjId = params.get('subject');
+      const tab = params.get('tab');
+      const invite = params.get('invite');
+
+      if (subjId && appState.subjects.some((s) => s.id === subjId)) {
+        appState.activeSubjectId = subjId;
+      }
+      if (invite) {
+        appState.inviteCode = sanitizeInviteCode(invite);
+      }
+      if (tab) {
+        appState.activeTab = tab;
+      }
+    }
+
+    function refreshSubjectDropdown() {
+      const select = document.getElementById('subjectSelect');
+      if (!select) return;
+      select.innerHTML = appState.subjects
+        .map((s) => `<option value="${s.id}" ${s.id === appState.activeSubjectId ? 'selected' : ''}>${s.name}</option>`)
+        .join('');
+    }
+
+    function openSubjectModal() {
+      renderSubjectManagerList();
+      const modal = document.getElementById('subjectModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeSubjectModal() {
+      const modal = document.getElementById('subjectModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    function createNewSubject() {
+      const nameInput = document.getElementById('newSubjectNameInput');
+      const numInput = document.getElementById('newSubjectChaptersNum');
+      const name = (nameInput ? nameInput.value : '').trim();
+      const chapCount = Math.max(1, Math.min(20, parseInt(numInput ? numInput.value : '5', 10) || 5));
+
+      if (!name) {
+        return showToast('Vui lòng nhập tên môn học mới!', 'warning');
+      }
+
+      const id = 'subj_' + Date.now().toString(36);
+      const chapters = [];
+      const matrix = {};
+      for (let i = 1; i <= chapCount; i++) {
+        const cid = `${id}_ch${i}`;
+        chapters.push({
+          id: cid,
+          code: `Chương ${i}`,
+          title: `Nội dung Chương ${i}`,
+          summary: `Tóm tắt lý thuyết cho **Chương ${i}** của môn *${name}*.`
+        });
+        matrix[cid] = { CLO1: 1, CLO2: 1, CLO3: 0, CLO4: 0 };
+      }
+
+      appState.subjects.push({
+        id,
+        name,
+        chapters,
+        questions: [],
+        matrix
+      });
+      appState.activeSubjectId = id;
+      if (nameInput) nameInput.value = '';
+      saveState();
+      refreshAllUI();
+      closeSubjectModal();
+      showToast(`Đã tạo môn học "${name}" với ${chapCount} chương!`, 'success');
+    }
+
+    function renderSubjectManagerList() {
+      const container = document.getElementById('subjectManagerList');
+      if (!container) return;
+      container.innerHTML = appState.subjects
+        .map(
+          (s) => `
+          <div class="p-3.5 rounded-2xl border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <input id="rename_subj_${s.id}" type="text" value="${s.name.replace(/"/g, '&quot;')}" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900" />
+              <div class="text-[11px] text-slate-500 mt-1">${s.chapters.length} chương • ${s.questions.length} câu hỏi</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="renameSubject('${s.id}')" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold cursor-pointer">Lưu tên</button>
+              <button type="button" onclick="deleteSubject('${s.id}')" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer">Xóa</button>
+            </div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    function renameSubject(id) {
+      const inp = document.getElementById(`rename_subj_${id}`);
+      const subj = appState.subjects.find((s) => s.id === id);
+      if (!inp || !subj) return;
+      const nextName = inp.value.trim();
+      if (!nextName) return showToast('Tên môn học không được để trống!', 'warning');
+      subj.name = nextName;
+      saveState();
+      refreshAllUI();
+      showToast('Đã cập nhật tên môn học!', 'success');
+    }
+
+    async function deleteSubject(id) {
+      if (appState.subjects.length <= 1) {
+        return showToast('Cần giữ lại ít nhất 1 môn học!', 'warning');
+      }
+      const subj = appState.subjects.find((s) => s.id === id);
+      const ok = await askConfirm('Xóa môn học', `Bạn chắc chắn muốn xóa môn "${subj ? subj.name : id}" cùng toàn bộ câu hỏi?`);
+      if (!ok) return;
+      appState.subjects = appState.subjects.filter((s) => s.id !== id);
+      if (appState.activeSubjectId === id) {
+        appState.activeSubjectId = appState.subjects[0].id;
+      }
+      saveState();
+      refreshAllUI();
+      renderSubjectManagerList();
+      showToast('Đã xóa môn học.', 'info');
+    }
+
+    // =========================================================================
+    // 5. TỔNG QUAN & MA TRẬN CLO
+    // =========================================================================
+    function renderOverview() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+
+      const kpiName = document.getElementById('kpiSubjectName');
+      const kpiChap = document.getElementById('kpiChapterCount');
+      const kpiQ = document.getElementById('kpiQuestionCount');
+      const kpiExam = document.getElementById('kpiExamCount');
+      const kpiAvg = document.getElementById('kpiAvgScore');
+
+      if (kpiName) kpiName.textContent = subj.name;
+      if (kpiChap) kpiChap.textContent = `${subj.chapters.length} chương`;
+      if (kpiQ) kpiQ.textContent = String(subj.questions.length);
+
+      const history = appState.examHistory || [];
+      if (kpiExam) kpiExam.textContent = String(history.length);
+      if (kpiAvg) {
+        if (history.length > 0) {
+          const avg = history.reduce((acc, item) => acc + item.score10, 0) / history.length;
+          kpiAvg.textContent = `Điểm TB: ${avg.toFixed(2)} / 10`;
+        } else {
+          kpiAvg.textContent = 'Điểm TB: --';
+        }
+      }
+
+      renderMatrixTable(subj);
+      renderExamHistory();
+    }
+
+    function renderMatrixTable(subj) {
+      const tbody = document.getElementById('matrixTableBody');
+      const tfoot = document.getElementById('matrixTableFoot');
+      if (!tbody || !tfoot) return;
+
+      const clos = ['CLO1', 'CLO2', 'CLO3', 'CLO4'];
+      const totals = { bank: 0, CLO1: 0, CLO2: 0, CLO3: 0, CLO4: 0, rowSum: 0 };
+
+      tbody.innerHTML = subj.chapters
+        .map((ch) => {
+          const bankCount = subj.questions.filter((q) => q.chapterId === ch.id).length;
+          const cfg = (subj.matrix && subj.matrix[ch.id]) || { CLO1: 0, CLO2: 0, CLO3: 0, CLO4: 0 };
+          const rowSum = clos.reduce((sum, c) => sum + (parseInt(cfg[c], 10) || 0), 0);
+
+          totals.bank += bankCount;
+          totals.rowSum += rowSum;
+          clos.forEach((c) => {
+            totals[c] += parseInt(cfg[c], 10) || 0;
+          });
+
+          return `
+            <tr class="hover:bg-slate-50/80">
+              <td class="py-3 px-4 font-bold text-slate-800">${ch.code}: <span class="font-medium text-slate-600">${ch.title}</span></td>
+              <td class="py-3 px-3 text-center font-mono font-bold text-slate-700">${bankCount}</td>
+              ${clos
+                .map(
+                  (c) => `
+                  <td class="py-3 px-2 text-center">
+                    <input type="number" min="0" max="50" data-m-chap="${ch.id}" data-m-clo="${c}" value="${parseInt(cfg[c], 10) || 0}" class="matrix-input w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-mono font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+                  </td>
+                `
+                )
+                .join('')}
+              <td class="py-3 px-4 text-right font-mono font-extrabold text-indigo-700">${rowSum}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      tfoot.innerHTML = `
+        <tr>
+          <td class="py-3 px-4">Tổng cộng toàn môn</td>
+          <td class="py-3 px-3 text-center font-mono">${totals.bank}</td>
+          <td class="py-3 px-3 text-center font-mono">${totals.CLO1}</td>
+          <td class="py-3 px-3 text-center font-mono">${totals.CLO2}</td>
+          <td class="py-3 px-3 text-center font-mono">${totals.CLO3}</td>
+          <td class="py-3 px-3 text-center font-mono">${totals.CLO4}</td>
+          <td class="py-3 px-4 text-right font-mono text-indigo-700">${totals.rowSum} câu</td>
+        </tr>
+      `;
+    }
+
+    function saveMatrixFromUI() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+      if (!subj.matrix) subj.matrix = {};
+
+      document.querySelectorAll('.matrix-input').forEach((inp) => {
+        const cid = inp.dataset.mChap;
+        const clo = inp.dataset.mClo;
+        if (!subj.matrix[cid]) subj.matrix[cid] = { CLO1: 0, CLO2: 0, CLO3: 0, CLO4: 0 };
+        subj.matrix[cid][clo] = Math.max(0, parseInt(inp.value, 10) || 0);
+      });
+
+      saveState();
+      renderMatrixTable(subj);
+      updateExamAvailabilityHint();
+      showToast('Đã lưu ma trận đề thi theo Chương & CLO!', 'success');
+    }
+
+    function autoSuggestMatrix() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+      subj.matrix = {};
+      subj.chapters.forEach((ch, idx) => {
+        const hasQ = subj.questions.some((q) => q.chapterId === ch.id);
+        subj.matrix[ch.id] = hasQ
+          ? { CLO1: 1, CLO2: 1, CLO3: idx % 2 === 0 ? 1 : 0, CLO4: idx % 3 === 0 ? 1 : 0 }
+          : { CLO1: 0, CLO2: 0, CLO3: 0, CLO4: 0 };
+      });
+      saveState();
+      renderMatrixTable(subj);
+      updateExamAvailabilityHint();
+      showToast('Đã tự động gợi ý ma trận dựa trên kho câu hỏi hiện có!', 'success');
+    }
+
+    function renderExamHistory() {
+      const container = document.getElementById('examHistoryList');
+      if (!container) return;
+      const list = appState.examHistory || [];
+      if (list.length === 0) {
+        container.innerHTML = `<div class="text-xs text-slate-400 py-3">Chưa có bài thi thử nào được ghi nhận.</div>`;
+        return;
+      }
+
+      container.innerHTML = list
+        .slice(0, 8)
+        .map(
+          (item) => `
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <div>
+              <span class="font-bold text-slate-900">${item.subjectName}</span>
+              <span class="text-slate-500 ml-2">• ${item.correctCount}/${item.totalCount} câu đúng • ${item.dateStr}</span>
+            </div>
+            <span class="px-3 py-1 rounded-full font-extrabold ${item.score10 >= 5 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
+              ${item.score10.toFixed(2)} điểm
+            </span>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    // =========================================================================
+    // 6. CHƯƠNG & NỘI DUNG TÓM TẮT (KATEX)
+    // =========================================================================
+    let selectedChapterId = null;
+
+    function renderChaptersTab() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+      if (!selectedChapterId || !subj.chapters.some((c) => c.id === selectedChapterId)) {
+        selectedChapterId = subj.chapters[0] ? subj.chapters[0].id : null;
+      }
+
+      const listEl = document.getElementById('chapterListContainer');
+      if (listEl) {
+        listEl.innerHTML = subj.chapters
+          .map((ch) => {
+            const active = ch.id === selectedChapterId;
+            return `
+              <button type="button" onclick="selectChapterForEdit('${ch.id}')" class="w-full text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+                active ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+              }">
+                <div class="text-[11px] font-bold uppercase tracking-wider ${active ? 'text-indigo-200' : 'text-indigo-600'}">${ch.code}</div>
+                <div class="font-bold text-xs sm:text-sm mt-0.5 line-clamp-2">${ch.title}</div>
+              </button>
+            `;
+          })
+          .join('');
+      }
+
+      const current = subj.chapters.find((c) => c.id === selectedChapterId);
+      const codeInp = document.getElementById('chapterCodeInput');
+      const titleInp = document.getElementById('chapterTitleInput');
+      const sumInp = document.getElementById('chapterSummaryInput');
+
+      if (current) {
+        if (codeInp) codeInp.value = current.code || '';
+        if (titleInp) titleInp.value = current.title || '';
+        if (sumInp) sumInp.value = current.summary || '';
+      } else {
+        if (codeInp) codeInp.value = '';
+        if (titleInp) titleInp.value = '';
+        if (sumInp) sumInp.value = '';
+      }
+      updateChapterKatexPreview();
+    }
+
+    function selectChapterForEdit(chapId) {
+      selectedChapterId = chapId;
+      renderChaptersTab();
+    }
+
+    function updateChapterKatexPreview() {
+      const sumInp = document.getElementById('chapterSummaryInput');
+      const preview = document.getElementById('chapterPreviewBox');
+      if (!sumInp || !preview) return;
+      preview.innerHTML = formatMathText(sumInp.value) || '<span class="text-slate-400">Chưa có nội dung tóm tắt...</span>';
+      renderMathInElement(preview);
+    }
+
+    function addNewChapter() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+      const idx = subj.chapters.length + 1;
+      const id = `${subj.id}_ch_${Date.now().toString(36)}`;
+      const newChap = {
+        id,
+        code: `Chương ${idx}`,
+        title: `Chương mới ${idx}`,
+        summary: `Nội dung tóm tắt cho **Chương ${idx}**. Công thức: $$y = ax + b$$`
+      };
+      subj.chapters.push(newChap);
+      if (!subj.matrix) subj.matrix = {};
+      subj.matrix[id] = { CLO1: 1, CLO2: 1, CLO3: 0, CLO4: 0 };
+      selectedChapterId = id;
+      saveState();
+      refreshAllUI();
+      showToast(`Đã thêm ${newChap.code}!`, 'success');
+    }
+
+    function saveCurrentChapter() {
+      const subj = getActiveSubject();
+      if (!subj || !selectedChapterId) return;
+      const ch = subj.chapters.find((c) => c.id === selectedChapterId);
+      if (!ch) return;
+
+      const codeInp = document.getElementById('chapterCodeInput');
+      const titleInp = document.getElementById('chapterTitleInput');
+      const sumInp = document.getElementById('chapterSummaryInput');
+
+      ch.code = (codeInp ? codeInp.value : '').trim() || ch.code;
+      ch.title = (titleInp ? titleInp.value : '').trim() || ch.title;
+      ch.summary = sumInp ? sumInp.value : '';
+
+      saveState();
+      refreshAllUI();
+      showToast('Đã lưu nội dung chương & công thức KaTeX!', 'success');
+    }
+
+    async function deleteSelectedChapter() {
+      const subj = getActiveSubject();
+      if (!subj || !selectedChapterId) return;
+      if (subj.chapters.length <= 1) {
+        return showToast('Môn học cần có ít nhất 1 chương!', 'warning');
+      }
+      const ok = await askConfirm('Xóa chương', 'Bạn có chắc muốn xóa chương này?');
+      if (!ok) return;
+
+      subj.chapters = subj.chapters.filter((c) => c.id !== selectedChapterId);
+      if (subj.matrix) delete subj.matrix[selectedChapterId];
+      selectedChapterId = subj.chapters[0].id;
+      saveState();
+      refreshAllUI();
+      showToast('Đã xóa chương.', 'info');
+    }
+
+    // =========================================================================
+    // 7. NGÂN HÀNG CÂU HỎI, TỰ PHÂN LOẠI CLO & NHẬP DỮ LIỆU
+    // =========================================================================
+    function classifyCloByText(text) {
+      const t = String(text || '').toLowerCase();
+      if (/(tổng hợp|đánh giá|phản biện|biện luận|so sánh tổng thể|kết luận|tối ưu hóa|thiết kế|chiến lược)/.test(t)) {
+        return 'CLO4';
+      }
+      if (/(phân tích|giải thích tại sao|mối quan hệ|tác động|ảnh hưởng|đánh giá|biến động|tương quan|nguyên nhân)/.test(t)) {
+        return 'CLO3';
+      }
+      if (/(tính|áp dụng|vận dụng|bằng bao nhiêu|công thức|giải|xác định|cho biết|nếu .* thì|sử dụng)/.test(t)) {
+        return 'CLO2';
+      }
+      return 'CLO1';
+    }
+
+    function resolveChapterIdFromHint(subj, hintText, fallbackId) {
+      if (hintText) {
+        const clean = hintText.toLowerCase().trim();
+        const matched = subj.chapters.find(
+          (c) =>
+            c.code.toLowerCase().includes(clean) ||
+            clean.includes(c.code.toLowerCase()) ||
+            c.title.toLowerCase().includes(clean)
+        );
+        if (matched) return matched.id;
+      }
+      return fallbackId || (subj.chapters[0] ? subj.chapters[0].id : '');
+    }
+
+    function parseQuestionsFromRawText(rawText, subj, defaultChapId) {
+      const trimmed = (rawText || '').trim();
+      if (!trimmed) return [];
+
+      // Hỗ trợ định dạng JSON mảng câu hỏi
+      if (trimmed.startsWith('[')) {
+        const arr = JSON.parse(trimmed);
+        if (!Array.isArray(arr)) return [];
+        return arr
+          .filter((item) => item && item.stem && Array.isArray(item.options) && item.options.length >= 2)
+          .map((item, idx) => ({
+            id: `q_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            chapterId: resolveChapterIdFromHint(subj, item.chapterId || item.chapter, defaultChapId),
+            clo: ['CLO1', 'CLO2', 'CLO3', 'CLO4'].includes(item.clo) ? item.clo : classifyCloByText(item.stem),
+            stem: String(item.stem).trim(),
+            options: item.options.slice(0, 4).map((o) => String(o).trim()),
+            answer: Math.max(0, Math.min(3, parseInt(item.answer, 10) || 0)),
+            explanation: String(item.explanation || '').trim()
+          }));
+      }
+
+      // Phân tách khối câu hỏi theo dòng "Câu ..."
+      const blocks = trimmed.split(/\n(?=(?:câu|question)\s*\d*\s*[:.\[\-])/i);
+      const parsed = [];
+
+      blocks.forEach((block, bIdx) => {
+        const lines = block
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (lines.length < 3) return;
+
+        let stemLine = lines[0].replace(/^(?:câu|question)\s*\d*\s*[:.\-–]?\s*/i, '');
+        let chapterHint = '';
+        const bracketMatch = stemLine.match(/^\[([^\]]+)\]\s*:?\s*(.*)$/);
+        if (bracketMatch) {
+          chapterHint = bracketMatch[1];
+          stemLine = bracketMatch[2];
+        }
+
+        const options = [];
+        let answerIdx = 0;
+        let explanation = '';
+        let explicitClo = '';
+
+        for (let i = 1; i < lines.length; i++) {
+          const line = lines[i];
+          const optMatch = line.match(/^([A-Da-d])[.)]\s*(.+)$/);
+          const ansMatch = line.match(/^(?:đáp án|dap an|answer|key)\s*[:\-]?\s*([A-Da-d1-4])/i);
+          const expMatch = line.match(/^(?:giải thích|giai thich|explanation|note)\s*[:\-]?\s*(.+)$/i);
+          const cloMatch = line.match(/\b(CLO[1-4])\b/i);
+
+          if (cloMatch) explicitClo = cloMatch[1].toUpperCase();
+
+          if (optMatch) {
+            options.push(optMatch[2].trim());
+          } else if (ansMatch) {
+            const token = ansMatch[1].toUpperCase();
+            const letterMap = { A: 0, B: 1, C: 2, D: 3, '1': 0, '2': 1, '3': 2, '4': 3 };
+            if (token in letterMap) answerIdx = letterMap[token];
+          } else if (expMatch) {
+            explanation = expMatch[1].trim();
+          } else if (options.length === 0) {
+            stemLine += ' ' + line;
+          }
+        }
+
+        while (options.length < 4) {
+          options.push(`Lựa chọn ${String.fromCharCode(65 + options.length)}`);
+        }
+
+        if (stemLine.trim()) {
+          parsed.push({
+            id: `q_${Date.now().toString(36)}_${bIdx}_${Math.random().toString(36).slice(2, 6)}`,
+            chapterId: resolveChapterIdFromHint(subj, chapterHint, defaultChapId),
+            clo: explicitClo || classifyCloByText(stemLine + ' ' + options.join(' ')),
+            stem: stemLine.trim(),
+            options: options.slice(0, 4),
+            answer: Math.max(0, Math.min(3, answerIdx)),
+            explanation
+          });
+        }
+      });
+
+      return parsed;
+    }
+
+    function runImportQuestions() {
+      const subj = getActiveSubject();
+      const area = document.getElementById('importTextArea');
+      const defChap = document.getElementById('importDefaultChapter');
+      if (!subj || !area) return;
+
+      try {
+        const items = parseQuestionsFromRawText(area.value, subj, defChap ? defChap.value : '');
+        if (items.length === 0) {
+          return showToast('Không nhận diện được câu hỏi hợp lệ. Kiểm tra lại định dạng!', 'warning');
+        }
+        subj.questions.push(...items);
+        saveState();
+        refreshAllUI();
+        area.value = '';
+        showToast(`Đã thêm ${items.length} câu hỏi & tự động phân loại CLO!`, 'success');
+      } catch (err) {
+        showToast('Lỗi phân tích dữ liệu: ' + err.message, 'error');
+      }
+    }
+
+    async function handleQuestionFileUpload(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      const lower = file.name.toLowerCase();
+      try {
+        if (lower.endsWith('.docx')) {
+          if (!window.mammoth) {
+            return showToast('Thư viện đọc .docx chưa tải xong, vui lòng thử lại.', 'warning');
+          }
+          const arrayBuffer = await file.arrayBuffer();
+          const res = await window.mammoth.extractRawText({ arrayBuffer });
+          const area = document.getElementById('importTextArea');
+          if (area) area.value = res.value || '';
+          showToast(`Đã trích xuất nội dung từ "${file.name}". Nhấn "Phân tích & Thêm vào ngân hàng"!`, 'success');
+        } else {
+          const text = await file.text();
+          const area = document.getElementById('importTextArea');
+          if (area) area.value = text;
+          showToast(`Đã tải file "${file.name}".`, 'success');
+        }
+      } catch (err) {
+        showToast('Không thể đọc file: ' + err.message, 'error');
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    function addSingleQuestion() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+
+      const chapId = (document.getElementById('singleQChapter') || {}).value || (subj.chapters[0] && subj.chapters[0].id);
+      const clo = (document.getElementById('singleQClo') || {}).value || 'CLO1';
+      const ans = parseInt((document.getElementById('singleQAnswer') || {}).value || '0', 10) || 0;
+      const stem = ((document.getElementById('singleQStem') || {}).value || '').trim();
+      const o0 = ((document.getElementById('singleQOpt0') || {}).value || '').trim();
+      const o1 = ((document.getElementById('singleQOpt1') || {}).value || '').trim();
+      const o2 = ((document.getElementById('singleQOpt2') || {}).value || '').trim();
+      const o3 = ((document.getElementById('singleQOpt3') || {}).value || '').trim();
+      const explanation = ((document.getElementById('singleQExplain') || {}).value || '').trim();
+
+      if (!stem || !o0 || !o1) {
+        return showToast('Vui lòng nhập nội dung câu hỏi và ít nhất 2 lựa chọn!', 'warning');
+      }
+
+      subj.questions.push({
+        id: 'q_' + Date.now().toString(36),
+        chapterId: chapId,
+        clo,
+        stem,
+        options: [o0, o1, o2 || 'Lựa chọn C', o3 || 'Lựa chọn D'],
+        answer: Math.max(0, Math.min(3, ans)),
+        explanation
+      });
+
+      ['singleQStem', 'singleQOpt0', 'singleQOpt1', 'singleQOpt2', 'singleQOpt3', 'singleQExplain'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+
+      saveState();
+      refreshAllUI();
+      showToast('Đã lưu câu hỏi mới vào ngân hàng!', 'success');
+    }
+
+    function populateChapterSelects() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+      const opts = subj.chapters.map((c) => `<option value="${c.id}">${c.code}: ${c.title}</option>`).join('');
+
+      ['importDefaultChapter', 'singleQChapter', 'examSingleChapter'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = opts;
+      });
+
+      const filterChap = document.getElementById('filterQChapter');
+      if (filterChap) {
+        const prev = filterChap.value;
+        filterChap.innerHTML = `<option value="all">Tất cả chương</option>` + opts;
+        if ([...filterChap.options].some((o) => o.value === prev)) filterChap.value = prev;
+      }
+
+      const fcFilter = document.getElementById('flashcardChapterFilter');
+      if (fcFilter) {
+        const prevFc = fcFilter.value;
+        fcFilter.innerHTML = `<option value="all">Tất cả chương</option>` + opts;
+        if ([...fcFilter.options].some((o) => o.value === prevFc)) fcFilter.value = prevFc;
+      }
+    }
+
+    function renderQuestionBankList() {
+      const subj = getActiveSubject();
+      const listEl = document.getElementById('questionBankList');
+      const countEl = document.getElementById('filteredQuestionCount');
+      if (!subj || !listEl) return;
+
+      const chapFilter = (document.getElementById('filterQChapter') || {}).value || 'all';
+      const cloFilter = (document.getElementById('filterQClo') || {}).value || 'all';
+      const search = ((document.getElementById('searchQInput') || {}).value || '').toLowerCase().trim();
+
+      const filtered = subj.questions.filter((q) => {
+        if (chapFilter !== 'all' && q.chapterId !== chapFilter) return false;
+        if (cloFilter !== 'all' && q.clo !== cloFilter) return false;
+        if (search && !q.stem.toLowerCase().includes(search) && !q.options.some((o) => o.toLowerCase().includes(search))) {
+          return false;
+        }
+        return true;
+      });
+
+      if (countEl) countEl.textContent = String(filtered.length);
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="text-xs sm:text-sm text-slate-400 py-6 text-center">Không có câu hỏi phù hợp với bộ lọc hiện tại.</div>`;
+        return;
+      }
+
+      const cloColors = {
+        CLO1: 'bg-indigo-100 text-indigo-800',
+        CLO2: 'bg-emerald-100 text-emerald-800',
+        CLO3: 'bg-amber-100 text-amber-800',
+        CLO4: 'bg-rose-100 text-rose-800'
+      };
+
+      listEl.innerHTML = filtered
+        .map((q, idx) => {
+          const chap = subj.chapters.find((c) => c.id === q.chapterId);
+          return `
+            <div class="p-4 rounded-2xl border border-slate-200/90 bg-slate-50/50 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span class="font-bold text-slate-500">#${idx + 1}</span>
+                  <span class="px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800 font-semibold">${chap ? chap.code : 'Chương'}</span>
+                  <span class="px-2.5 py-0.5 rounded-full font-extrabold ${cloColors[q.clo] || 'bg-slate-100 text-slate-700'}">${q.clo}</span>
+                </div>
+                <button type="button" onclick="deleteQuestionById('${q.id}')" class="text-xs font-semibold text-rose-600 hover:text-rose-800 cursor-pointer">Xóa</button>
+              </div>
+
+              <div class="font-bold text-slate-900 text-xs sm:text-sm leading-relaxed break-words">${formatMathText(q.stem)}</div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                ${q.options
+                  .map(
+                    (opt, oIdx) => `
+                    <div class="px-3 py-2 rounded-xl border ${
+                      oIdx === q.answer ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-bold' : 'bg-white border-slate-200 text-slate-700'
+                    }">
+                      <span class="font-mono mr-1.5">${String.fromCharCode(65 + oIdx)}.</span>${formatMathText(opt)}
+                    </div>
+                  `
+                  )
+                  .join('')}
+              </div>
+
+              ${q.explanation ? `<div class="text-xs text-slate-600 bg-white px-3 py-2 rounded-xl border border-slate-200/70"><strong>Giải thích:</strong> ${formatMathText(q.explanation)}</div>` : ''}
+            </div>
+          `;
+        })
+        .join('');
+
+      renderMathInElement(listEl);
+    }
+
+    function deleteQuestionById(qid) {
+      const subj = getActiveSubject();
+      if (!subj) return;
+      subj.questions = subj.questions.filter((q) => q.id !== qid);
+      saveState();
+      refreshAllUI();
+      showToast('Đã xóa câu hỏi khỏi ngân hàng.', 'info');
+    }
+
+    // =========================================================================
+    // 8. THI THỬ TỰ ĐỘNG, ĐỒNG HỒ ĐẾM NGƯỢC & CHẤM ĐIỂM
+    // =========================================================================
+    let activeExamSession = null;
+    let examTimerInterval = null;
+
+    function setExamDuration(mins) {
+      const inp = document.getElementById('examDurationMin');
+      if (inp) inp.value = String(Math.max(1, Math.min(150, mins)));
+    }
+
+    function updateExamAvailabilityHint() {
+      const subj = getActiveSubject();
+      const modeEl = document.getElementById('examModeSelect');
+      const pickerWrap = document.getElementById('examChapterPickerWrap');
+      const hintEl = document.getElementById('examAvailabilityHint');
+      if (!subj || !modeEl) return;
+
+      const mode = modeEl.value;
+      if (pickerWrap) pickerWrap.classList.toggle('hidden', mode !== 'chapter');
+
+      if (!hintEl) return;
+      if (mode === 'chapter') {
+        const cid = (document.getElementById('examSingleChapter') || {}).value;
+        const cnt = subj.questions.filter((q) => q.chapterId === cid).length;
+        hintEl.textContent = `Chương đã chọn có ${cnt} câu hỏi trong ngân hàng.`;
+      } else if (mode === 'matrix') {
+        let target = 0;
+        if (subj.matrix) {
+          Object.values(subj.matrix).forEach((row) => {
+            target += Object.values(row || {}).reduce((a, b) => a + (parseInt(b, 10) || 0), 0);
+          });
+        }
+        hintEl.textContent = `Ma trận hiện cấu hình ${target} câu • Kho môn có ${subj.questions.length} câu.`;
+      } else {
+        hintEl.textContent = `Ngân hàng môn học hiện có ${subj.questions.length} câu hỏi.`;
+      }
+    }
+
+    function shuffleArray(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function buildExamQuestions(subj) {
+      const mode = (document.getElementById('examModeSelect') || {}).value || 'matrix';
+      const requestedCount = Math.max(1, Math.min(150, parseInt((document.getElementById('examNumQuestions') || {}).value || '10', 10) || 10));
+      const pool = [...subj.questions];
+      if (pool.length === 0) return [];
+
+      if (mode === 'chapter') {
+        const cid = (document.getElementById('examSingleChapter') || {}).value;
+        const byChap = shuffleArray(pool.filter((q) => q.chapterId === cid));
+        const fallback = shuffleArray(pool.filter((q) => q.chapterId !== cid));
+        return [...byChap, ...fallback].slice(0, Math.min(requestedCount, pool.length));
+      }
+
+      if (mode === 'matrix' && subj.matrix) {
+        const selected = [];
+        const usedIds = new Set();
+
+        subj.chapters.forEach((ch) => {
+          const row = subj.matrix[ch.id] || {};
+          ['CLO1', 'CLO2', 'CLO3', 'CLO4'].forEach((clo) => {
+            const need = parseInt(row[clo], 10) || 0;
+            if (need > 0) {
+              const candidates = shuffleArray(pool.filter((q) => q.chapterId === ch.id && q.clo === clo && !usedIds.has(q.id)));
+              candidates.slice(0, need).forEach((q) => {
+                selected.push(q);
+                usedIds.add(q.id);
+              });
+            }
+          });
+        });
+
+        // Bù thêm câu hỏi ngẫu nhiên nếu kho chưa đủ theo ma trận
+        if (selected.length < requestedCount) {
+          const rest = shuffleArray(pool.filter((q) => !usedIds.has(q.id)));
+          for (const q of rest) {
+            if (selected.length >= requestedCount) break;
+            selected.push(q);
+            usedIds.add(q.id);
+          }
+        }
+        return shuffleArray(selected).slice(0, Math.min(requestedCount, pool.length));
+      }
+
+      return shuffleArray(pool).slice(0, Math.min(requestedCount, pool.length));
+    }
+
+    function startExamSession() {
+      const subj = getActiveSubject();
+      if (!subj) return;
+
+      const questions = buildExamQuestions(subj);
+      if (questions.length === 0) {
+        return showToast('Môn học chưa có câu hỏi nào để tạo đề thi!', 'warning');
+      }
+
+      const durationMin = Math.max(1, Math.min(150, parseInt((document.getElementById('examDurationMin') || {}).value || '30', 10) || 30));
+      const totalSeconds = durationMin * 60;
+
+      activeExamSession = {
+        subjectId: subj.id,
+        subjectName: subj.name,
+        questions,
+        userAnswers: {},
+        remainingSeconds: totalSeconds,
+        totalSeconds
+      };
+
+      document.getElementById('examSetupCard').classList.add('hidden');
+      document.getElementById('examResultCard').classList.add('hidden');
+      document.getElementById('examRunnerCard').classList.remove('hidden');
+
+      const subjLabel = document.getElementById('examSubjectLabel');
+      if (subjLabel) subjLabel.textContent = subj.name;
+
+      renderExamRunnerQuestions();
+      startExamCountdown();
+      showToast(`Bắt đầu bài thi ${questions.length} câu trong ${durationMin} phút!`, 'success');
+    }
+
+    function renderExamRunnerQuestions() {
+      const container = document.getElementById('examQuestionsContainer');
+      const progressText = document.getElementById('examProgressText');
+      if (!container || !activeExamSession) return;
+
+      const answeredCount = Object.keys(activeExamSession.userAnswers).length;
+      if (progressText) {
+        progressText.textContent = `Đã làm ${answeredCount}/${activeExamSession.questions.length} câu`;
+      }
+
+      container.innerHTML = activeExamSession.questions
+        .map((q, qIdx) => {
+          const chosen = activeExamSession.userAnswers[q.id];
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-extrabold text-indigo-700">Câu ${qIdx + 1} / ${activeExamSession.questions.length}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">${q.clo}</span>
+              </div>
+              <div class="text-sm sm:text-base font-bold text-slate-900 leading-relaxed break-words">${formatMathText(q.stem)}</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ${q.options
+                  .map((opt, oIdx) => {
+                    const isSelected = chosen === oIdx;
+                    return `
+                      <button type="button" onclick="selectExamAnswer('${q.id}', ${oIdx})" class="text-left p-3 rounded-xl border text-xs sm:text-sm transition cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-600 font-bold shadow-xs'
+                          : 'bg-slate-50 hover:bg-indigo-50/70 text-slate-800 border-slate-200'
+                      }">
+                        <span class="font-mono font-bold mr-1.5">${String.fromCharCode(65 + oIdx)}.</span>${formatMathText(opt)}
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      renderMathInElement(container);
+    }
+
+    function selectExamAnswer(qid, optIdx) {
+      if (!activeExamSession) return;
+      activeExamSession.userAnswers[qid] = optIdx;
+      renderExamRunnerQuestions();
+    }
+
+    function startExamCountdown() {
+      if (examTimerInterval) clearInterval(examTimerInterval);
+      updateExamTimerUI();
+
+      examTimerInterval = setInterval(() => {
+        if (!activeExamSession) {
+          clearInterval(examTimerInterval);
+          return;
+        }
+        activeExamSession.remainingSeconds -= 1;
+        updateExamTimerUI();
+        if (activeExamSession.remainingSeconds <= 0) {
+          clearInterval(examTimerInterval);
+          submitExamSession(true);
+        }
+      }, 1000);
+    }
+
+    function updateExamTimerUI() {
+      if (!activeExamSession) return;
+      const sec = Math.max(0, activeExamSession.remainingSeconds);
+      const mins = Math.floor(sec / 60);
+      const rem = sec % 60;
+      const textEl = document.getElementById('examCountdownText');
+      const dispEl = document.getElementById('examTimerDisplay');
+      if (textEl) {
+        textEl.textContent = `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+      }
+      if (dispEl) {
+        dispEl.classList.toggle('bg-rose-900', sec <= 60);
+        dispEl.classList.toggle('border-rose-500', sec <= 60);
+      }
+    }
+
+    async function submitExamSession(autoByTimeout = false) {
+      if (!activeExamSession) return;
+      if (!autoByTimeout) {
+        const answered = Object.keys(activeExamSession.userAnswers).length;
+        if (answered < activeExamSession.questions.length) {
+          const ok = await askConfirm(
+            'Nộp bài sớm',
+            `Bạn mới làm ${answered}/${activeExamSession.questions.length} câu. Bạn có chắc muốn nộp bài ngay?`
+          );
+          if (!ok) return;
+        }
+      }
+
+      if (examTimerInterval) clearInterval(examTimerInterval);
+
+      const session = activeExamSession;
+      activeExamSession = null;
+
+      let correctCount = 0;
+      const cloStats = {
+        CLO1: { right: 0, total: 0 },
+        CLO2: { right: 0, total: 0 },
+        CLO3: { right: 0, total: 0 },
+        CLO4: { right: 0, total: 0 }
+      };
+
+      session.questions.forEach((q) => {
+        const cloKey = cloStats[q.clo] ? q.clo : 'CLO1';
+        cloStats[cloKey].total += 1;
+        if (session.userAnswers[q.id] === q.answer) {
+          correctCount += 1;
+          cloStats[cloKey].right += 1;
+        }
+      });
+
+      const totalCount = session.questions.length;
+      const score10 = totalCount > 0 ? (correctCount / totalCount) * 10 : 0;
+
+      appState.examHistory.unshift({
+        id: 'ex_' + Date.now().toString(36),
+        subjectName: session.subjectName,
+        correctCount,
+        totalCount,
+        score10,
+        dateStr: new Date().toLocaleString('vi-VN')
+      });
+      if (appState.examHistory.length > 30) appState.examHistory.length = 30;
+      saveState();
+
+      document.getElementById('examRunnerCard').classList.add('hidden');
+      document.getElementById('examResultCard').classList.remove('hidden');
+
+      const heading = document.getElementById('resultScoreHeading');
+      const meta = document.getElementById('resultSummaryMeta');
+      if (heading) heading.textContent = `${score10.toFixed(2)} / 10 điểm`;
+      if (meta) {
+        meta.textContent = `${autoByTimeout ? 'Hết giờ làm bài • ' : ''}Đúng ${correctCount}/${totalCount} câu (${((correctCount / Math.max(1, totalCount)) * 100).toFixed(1)}%)`;
+      }
+
+      const cloBox = document.getElementById('resultCloBreakdown');
+      if (cloBox) {
+        cloBox.innerHTML = ['CLO1', 'CLO2', 'CLO3', 'CLO4']
+          .map((c) => {
+            const st = cloStats[c];
+            const pct = st.total > 0 ? Math.round((st.right / st.total) * 100) : 0;
+            return `
+              <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                <div class="text-xs font-extrabold text-indigo-700">${c}</div>
+                <div class="text-base font-extrabold text-slate-900 mt-0.5">${st.right}/${st.total} câu</div>
+                <div class="text-[11px] text-slate-500">Đạt ${pct}%</div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      const detailList = document.getElementById('resultDetailedList');
+      if (detailList) {
+        detailList.innerHTML = session.questions
+          .map((q, idx) => {
+            const userPick = session.userAnswers[q.id];
+            const isRight = userPick === q.answer;
+            return `
+              <div class="p-4 rounded-2xl border ${isRight ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40'} space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-bold text-slate-800">Câu ${idx + 1} (${q.clo})</span>
+                  <span class="px-2.5 py-0.5 rounded-full font-extrabold ${isRight ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
+                    ${isRight ? '✓ Chính xác' : '✕ Chưa đúng'}
+                  </span>
+                </div>
+                <div class="text-xs sm:text-sm font-bold text-slate-900">${formatMathText(q.stem)}</div>
+                <div class="text-xs text-slate-700">
+                  Bạn chọn: <strong>${userPick !== undefined ? `${String.fromCharCode(65 + userPick)}. ${q.options[userPick]}` : 'Không chọn'}</strong>
+                  <span class="mx-2">|</span>
+                  Đáp án đúng: <strong class="text-emerald-800">${String.fromCharCode(65 + q.answer)}. ${q.options[q.answer]}</strong>
+                </div>
+                ${q.explanation ? `<div class="text-xs text-slate-600 bg-white/80 p-2.5 rounded-xl border border-slate-200/70">💡 ${formatMathText(q.explanation)}</div>` : ''}
+              </div>
+            `;
+          })
+          .join('');
+        renderMathInElement(detailList);
+      }
+
+      renderOverview();
+      showToast(`Đã chấm xong bài thi: ${score10.toFixed(2)} điểm!`, 'success');
+    }
+
+    function backToExamSetup() {
+      document.getElementById('examResultCard').classList.add('hidden');
+      document.getElementById('examRunnerCard').classList.add('hidden');
+      document.getElementById('examSetupCard').classList.remove('hidden');
+      updateExamAvailabilityHint();
+    }
+
+    // =========================================================================
+    // 9. FLASHCARD 3D LẬT THẺ
+    // =========================================================================
+    let flashcardIndex = 0;
+    let flashcardShuffleSeed = [];
+
+    function getFilteredFlashcards() {
+      const subj = getActiveSubject();
+      if (!subj) return [];
+      const chapFilter = (document.getElementById('flashcardChapterFilter') || {}).value || 'all';
+      let cards = subj.questions.map((q) => ({
+        id: q.id,
+        chapterId: q.chapterId,
+        clo: q.clo,
+        front: q.stem,
+        backAnswer: `${String.fromCharCode(65 + q.answer)}. ${q.options[q.answer]}`,
+        backExplain: q.explanation || 'Ôn tập kỹ định nghĩa và công thức liên quan.'
+      }));
+
+      if (chapFilter !== 'all') {
+        cards = cards.filter((c) => c.chapterId === chapFilter);
+      }
+
+      if (flashcardShuffleSeed.length > 0) {
+        const orderMap = new Map(flashcardShuffleSeed.map((id, i) => [id, i]));
+        cards.sort((a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999));
+      }
+      return cards;
+    }
+
+    function renderFlashcardView() {
+      const subj = getActiveSubject();
+      const cards = getFilteredFlashcards();
+      const cardEl = document.getElementById('flashcard3D');
+      if (cardEl) cardEl.classList.remove('rotate-y-180');
+
+      const frontText = document.getElementById('fcFrontText');
+      const frontChap = document.getElementById('fcFrontChapter');
+      const frontClo = document.getElementById('fcFrontClo');
+      const counter = document.getElementById('flashcardCounterText');
+      const backCounter = document.getElementById('fcBackCounter');
+      const backAns = document.getElementById('fcBackAnswer');
+      const backExp = document.getElementById('fcBackExplain');
+
+      if (!cards || cards.length === 0) {
+        if (frontText) frontText.textContent = 'Chưa có câu hỏi nào để tạo flashcard cho bộ lọc này.';
+        if (counter) counter.textContent = '0 / 0';
+        if (backCounter) backCounter.textContent = '0 / 0';
+        if (backAns) backAns.textContent = '';
+        if (backExp) backExp.textContent = '';
+        return;
+      }
+
+      if (flashcardIndex >= cards.length) flashcardIndex = 0;
+      if (flashcardIndex < 0) flashcardIndex = cards.length - 1;
+
+      const card = cards[flashcardIndex];
+      const chap = subj && subj.chapters.find((c) => c.id === card.chapterId);
+
+      if (frontChap) frontChap.textContent = chap ? chap.code : 'Chương';
+      if (frontClo) frontClo.textContent = card.clo;
+      if (counter) counter.textContent = `${flashcardIndex + 1} / ${cards.length}`;
+      if (backCounter) backCounter.textContent = `${flashcardIndex + 1} / ${cards.length}`;
+      if (frontText) {
+        frontText.innerHTML = formatMathText(card.front);
+        renderMathInElement(frontText);
+      }
+      if (backAns) {
+        backAns.innerHTML = formatMathText(card.backAnswer);
+        renderMathInElement(backAns);
+      }
+      if (backExp) {
+        backExp.innerHTML = formatMathText(card.backExplain);
+        renderMathInElement(backExp);
+      }
+    }
+
+    function toggleFlipFlashcard() {
+      const cardEl = document.getElementById('flashcard3D');
+      if (cardEl) cardEl.classList.toggle('rotate-y-180');
+    }
+
+    function stepFlashcard(delta) {
+      const cards = getFilteredFlashcards();
+      if (cards.length === 0) return;
+      flashcardIndex = (flashcardIndex + delta + cards.length) % cards.length;
+      renderFlashcardView();
+    }
+
+    function shuffleFlashcardDeck() {
+      const cards = getFilteredFlashcards();
+      flashcardShuffleSeed = shuffleArray(cards.map((c) => c.id));
+      flashcardIndex = 0;
+      renderFlashcardView();
+      showToast('Đã trộn ngẫu nhiên bộ thẻ Flashcard!', 'info');
+    }
+
+    // =========================================================================
+    // 10. MÁY TÍNH KHOA HỌC CASIO FX-570VN PLUS
+    // =========================================================================
+    let calcAngleMode = 'DEG';
+    let calcLastAns = 0;
+    const calcToolModes = ['expr', '1var', 'deriv', 'integral', 'quad'];
+    const calcToolLabels = {
+      expr: 'Chế độ: Biểu thức',
+      '1var': 'Chế độ: 1-VAR',
+      deriv: 'Chế độ: d/dx',
+      integral: 'Chế độ: ∫dx',
+      quad: 'Chế độ: PT Bậc 2'
+    };
+    let calcToolModeIndex = 0;
+
+    function toggleCalcAngleMode() {
+      calcAngleMode = calcAngleMode === 'DEG' ? 'RAD' : 'DEG';
+      const btn = document.getElementById('calcAngleModeBtn');
+      if (btn) btn.textContent = calcAngleMode;
+    }
+
+    function cycleCalcToolMode() {
+      calcToolModeIndex = (calcToolModeIndex + 1) % calcToolModes.length;
+      const mode = calcToolModes[calcToolModeIndex];
+      const btn = document.getElementById('calcToolModeBtn');
+      const panel = document.getElementById('calcSpecialPanel');
+      if (btn) btn.textContent = calcToolLabels[mode];
+      if (panel) panel.classList.toggle('hidden', mode === 'expr');
+
+      ['modePanel1Var', 'modePanelDeriv', 'modePanelIntegral', 'modePanelQuad'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+
+      const mapPanel = {
+        '1var': 'modePanel1Var',
+        deriv: 'modePanelDeriv',
+        integral: 'modePanelIntegral',
+        quad: 'modePanelQuad'
+      };
+      if (mapPanel[mode]) {
+        const target = document.getElementById(mapPanel[mode]);
+        if (target) target.classList.remove('hidden');
+      }
+    }
+
+    function compileMathFunction(exprStr, xVal = 0) {
+      const degToRad = (deg) => (calcAngleMode === 'DEG' ? (deg * Math.PI) / 180 : deg);
+      const radToDegOrVal = (val) => val;
+
+      let jsExpr = String(exprStr || '')
+        .replace(/×/g, '*')
+        .replace(/÷/g, '/')
+        .replace(/−/g, '-')
+        .replace(/\^/g, '**')
+        .replace(/\bPI\b/gi, `(${Math.PI})`)
+        .replace(/\bANS\b/gi, `(${calcLastAns})`)
+        .replace(/\bsqrt\(/gi, 'Math.sqrt(')
+        .replace(/\bln\(/gi, 'Math.log(')
+        .replace(/\blog10\(/gi, 'Math.log10(')
+        .replace(/\babs\(/gi, 'Math.abs(')
+        .replace(/\bsin\(/gi, calcAngleMode === 'DEG' ? '__sinDeg(' : 'Math.sin(')
+        .replace(/\bcos\(/gi, calcAngleMode === 'DEG' ? '__cosDeg(' : 'Math.cos(')
+        .replace(/\btan\(/gi, calcAngleMode === 'DEG' ? '__tanDeg(' : 'Math.tan(');
+
+      const fn = new Function(
+        'x',
+        '__sinDeg',
+        '__cosDeg',
+        '__tanDeg',
+        `"use strict"; return (${jsExpr});`
+      );
+
+      return fn(
+        xVal,
+        (d) => radToDegOrVal(Math.sin(degToRad(d))),
+        (d) => radToDegOrVal(Math.cos(degToRad(d))),
+        (d) => {
+          const rad = degToRad(d);
+          if (Math.abs(Math.cos(rad)) < 1e-12) return NaN;
+          return Math.tan(rad);
+        }
+      );
+    }
+
+    function calcInsert(token) {
+      const inp = document.getElementById('calcExprInput');
+      if (!inp) return;
+      inp.value += token;
+      inp.focus();
+    }
+
+    function calcInsertAns() {
+      calcInsert(String(calcLastAns));
+    }
+
+    function calcBackspace() {
+      const inp = document.getElementById('calcExprInput');
+      if (!inp) return;
+      inp.value = inp.value.slice(0, -1);
+    }
+
+    function calcClearAll() {
+      const inp = document.getElementById('calcExprInput');
+      const res = document.getElementById('calcResultScreen');
+      if (inp) inp.value = '';
+      if (res) res.textContent = '0';
+    }
+
+    function calcEvaluateMain() {
+      const inp = document.getElementById('calcExprInput');
+      const res = document.getElementById('calcResultScreen');
+      if (!inp || !res) return;
+      const expr = inp.value.trim();
+      if (!expr) {
+        res.textContent = '0';
+        return;
+      }
+      try {
+        const val = compileMathFunction(expr, 0);
+        if (typeof val !== 'number' || !Number.isFinite(val)) {
+          res.textContent = 'Math ERROR';
+          return;
+        }
+        calcLastAns = Number(val.toPrecision(12));
+        res.textContent = String(calcLastAns);
+      } catch (_) {
+        res.textContent = 'Syntax ERROR';
+      }
+    }
+
+    function run1VarStats() {
+      const raw = ((document.getElementById('statDataInput') || {}).value || '').trim();
+      const out = document.getElementById('stat1VarOutput');
+      if (!out) return;
+
+      const nums = raw
+        .split(/[\s,;]+/)
+        .map((s) => parseFloat(s))
+        .filter((n) => Number.isFinite(n));
+
+      if (nums.length === 0) {
+        out.innerHTML = `<div class="col-span-2 text-rose-300">Vui lòng nhập dãy số hợp lệ.</div>`;
+        return;
+      }
+
+      const n = nums.length;
+      const sumX = nums.reduce((a, b) => a + b, 0);
+      const sumX2 = nums.reduce((a, b) => a + b * b, 0);
+      const mean = sumX / n;
+      const popVar = nums.reduce((a, b) => a + (b - mean) ** 2, 0) / n;
+      const sigma = Math.sqrt(popVar);
+      const sSample = n > 1 ? Math.sqrt(nums.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
+
+      out.innerHTML = `
+        <div>n = <strong>${n}</strong></div>
+        <div>x̄ = <strong>${Number(mean.toFixed(6))}</strong></div>
+        <div>∑x = <strong>${Number(sumX.toFixed(6))}</strong></div>
+        <div>∑x² = <strong>${Number(sumX2.toFixed(6))}</strong></div>
+        <div>σ = <strong>${Number(sigma.toFixed(6))}</strong></div>
+        <div>s = <strong>${Number(sSample.toFixed(6))}</strong></div>
+      `;
+    }
+
+    function runNumericalDerivative() {
+      const fExpr = ((document.getElementById('derivFuncInput') || {}).value || '').trim();
+      const aVal = parseFloat((document.getElementById('derivAtInput') || {}).value || '0');
+      const out = document.getElementById('derivOutput');
+      if (!out) return;
+      if (!fExpr || !Number.isFinite(aVal)) {
+        out.textContent = 'Vui lòng nhập hàm f(x) và điểm x = a hợp lệ.';
+        return;
+      }
+      try {
+        const h = 1e-6;
+        const fPlus = compileMathFunction(fExpr, aVal + h);
+        const fMinus = compileMathFunction(fExpr, aVal - h);
+        const deriv = (fPlus - fMinus) / (2 * h);
+        if (!Number.isFinite(deriv)) {
+          out.textContent = 'Không tính được đạo hàm tại điểm này.';
+          return;
+        }
+        const rounded = Number(deriv.toFixed(8));
+        calcLastAns = rounded;
+        out.textContent = `d/dx [${fExpr}] tại x = ${aVal} ≈ ${rounded}`;
+      } catch (err) {
+        out.textContent = 'Lỗi biểu thức: ' + err.message;
+      }
+    }
+
+    function runNumericalIntegral() {
+      const fExpr = ((document.getElementById('intFuncInput') || {}).value || '').trim();
+      const a = parseFloat((document.getElementById('intAInput') || {}).value || '0');
+      const b = parseFloat((document.getElementById('intBInput') || {}).value || '1');
+      const out = document.getElementById('integralOutput');
+      if (!out) return;
+      if (!fExpr || !Number.isFinite(a) || !Number.isFinite(b)) {
+        out.textContent = 'Vui lòng nhập hàm f(x) và cận a, b hợp lệ.';
+        return;
+      }
+      try {
+        const n = 200; // Simpson's rule (n chẵn)
+        const h = (b - a) / n;
+        let sum = compileMathFunction(fExpr, a) + compileMathFunction(fExpr, b);
+        for (let i = 1; i < n; i++) {
+          const x = a + i * h;
+          sum += (i % 2 === 0 ? 2 : 4) * compileMathFunction(fExpr, x);
+        }
+        const integral = (h / 3) * sum;
+        if (!Number.isFinite(integral)) {
+          out.textContent = 'Không tính được tích phân trên đoạn này.';
+          return;
+        }
+        const rounded = Number(integral.toFixed(8));
+        calcLastAns = rounded;
+        out.textContent = `∫_${a}^${b} (${fExpr}) dx ≈ ${rounded}`;
+      } catch (err) {
+        out.textContent = 'Lỗi biểu thức: ' + err.message;
+      }
+    }
+
+    function solveQuadraticEquation() {
+      const a = parseFloat((document.getElementById('quadA') || {}).value || '0');
+      const b = parseFloat((document.getElementById('quadB') || {}).value || '0');
+      const c = parseFloat((document.getElementById('quadC') || {}).value || '0');
+      const out = document.getElementById('quadOutput');
+      if (!out) return;
+
+      if (a === 0) {
+        if (b === 0) {
+          out.textContent = c === 0 ? 'Phương trình vô số nghiệm.' : 'Phương trình vô nghiệm.';
+        } else {
+          out.textContent = `Phương trình bậc nhất: x = ${Number((-c / b).toFixed(8))}`;
+        }
+        return;
+      }
+
+      const delta = b * b - 4 * a * c;
+      if (delta > 0) {
+        const x1 = (-b + Math.sqrt(delta)) / (2 * a);
+        const x2 = (-b - Math.sqrt(delta)) / (2 * a);
+        out.textContent = `Δ = ${Number(delta.toFixed(6))} > 0 → x₁ = ${Number(x1.toFixed(6))}, x₂ = ${Number(x2.toFixed(6))}`;
+      } else if (Math.abs(delta) < 1e-12) {
+        const x0 = -b / (2 * a);
+        out.textContent = `Δ = 0 → Nghiệm kép x₁ = x₂ = ${Number(x0.toFixed(6))}`;
+      } else {
+        const real = -b / (2 * a);
+        const imag = Math.sqrt(Math.abs(delta)) / (2 * a);
+        out.textContent = `Δ = ${Number(delta.toFixed(6))} < 0 → x₁ = ${Number(real.toFixed(6))} + ${Number(imag.toFixed(6))}i, x₂ = ${Number(real.toFixed(6))} - ${Number(imag.toFixed(6))}i`;
+      }
+    }
+
+    // =========================================================================
+    // 11. BẢNG VIẾT NHÁP KỸ THUẬT SỐ (TOUCH + POINTER + RESIZE)
+    // =========================================================================
+    let isDrawingScratch = false;
+    let currentPenColor = '#0f172a';
+    let currentPenSize = 4;
+    let isEraserMode = false;
+    let lastScratchPt = null;
+
+    function resizeScratchCanvas() {
+      const canvas = document.getElementById('scratchCanvas');
+      const wrapper = document.getElementById('scratchWrapper');
+      if (!canvas || !wrapper) return;
+
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const tempCanvas = document.createElement('canvas');
+      tempCanvas.width = canvas.width;
+      tempCanvas.height = canvas.height;
+      const tempCtx = tempCanvas.getContext('2d');
+      if (canvas.width > 0 && canvas.height > 0 && tempCtx) {
+        tempCtx.drawImage(canvas, 0, 0);
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (tempCanvas.width > 0 && tempCanvas.height > 0) {
+        ctx.drawImage(tempCanvas, 0, 0, rect.width, rect.height);
+      }
+    }
+
+    function getScratchPoint(e) {
+      const canvas = document.getElementById('scratchCanvas');
+      const rect = canvas.getBoundingClientRect();
+      let clientX = 0;
+      let clientY = 0;
+      if (e.touches && e.touches.length > 0) {
+        clientX = e.touches[0].clientX;
+        clientY = e.touches[0].clientY;
+      } else if (e.changedTouches && e.changedTouches.length > 0) {
+        clientX = e.changedTouches[0].clientX;
+        clientY = e.changedTouches[0].clientY;
+      } else {
+        clientX = e.clientX;
+        clientY = e.clientY;
+      }
+      return {
+        x: clientX - rect.left,
+        y: clientY - rect.top
+      };
+    }
+
+    function startScratchDraw(e) {
+      if (e.cancelable) e.preventDefault();
+      isDrawingScratch = true;
+      lastScratchPt = getScratchPoint(e);
+    }
+
+    function moveScratchDraw(e) {
+      if (!isDrawingScratch || !lastScratchPt) return;
+      if (e.cancelable) e.preventDefault();
+      const canvas = document.getElementById('scratchCanvas');
+      const ctx = canvas && canvas.getContext('2d');
+      if (!ctx) return;
+
+      const pt = getScratchPoint(e);
+      ctx.beginPath();
+      ctx.moveTo(lastScratchPt.x, lastScratchPt.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.strokeStyle = isEraserMode ? '#fcfcfd' : currentPenColor;
+      ctx.lineWidth = isEraserMode ? currentPenSize * 3 : currentPenSize;
+      ctx.stroke();
+      lastScratchPt = pt;
+    }
+
+    function endScratchDraw() {
+      isDrawingScratch = false;
+      lastScratchPt = null;
+    }
+
+    function clearScratchCanvas() {
+      const canvas = document.getElementById('scratchCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      showToast('Đã xóa bảng nháp.', 'info');
+    }
+
+    // =========================================================================
+    // 12. TRÌNH CHIẾU CÂU HỎI PHẢN XẠ 10 GIÂY
+    // =========================================================================
+    let p10sRunning = false;
+    let p10sIndex = 0;
+    let p10sTimeLeft = 10.0;
+    let p10sTimer = null;
+
+    function toggle10sPresentation() {
+      const subj = getActiveSubject();
+      if (!subj || subj.questions.length === 0) {
+        return showToast('Chưa có câu hỏi nào để trình chiếu 10s!', 'warning');
+      }
+
+      const btn = document.getElementById('toggle10sBtn');
+      if (p10sRunning) {
+        p10sRunning = false;
+        if (p10sTimer) clearInterval(p10sTimer);
+        if (btn) btn.textContent = '▶ Tiếp tục';
+      } else {
+        p10sRunning = true;
+        if (btn) btn.textContent = '⏸ Tạm dừng';
+        if (p10sTimeLeft <= 0 || p10sTimeLeft >= 10) {
+          load10sSlide(p10sIndex);
+        }
+        start10sCountdownLoop();
+      }
+    }
+
+    function load10sSlide(idx) {
+      const subj = getActiveSubject();
+      if (!subj || subj.questions.length === 0) return;
+      p10sIndex = (idx + subj.questions.length) % subj.questions.length;
+      p10sTimeLeft = 10.0;
+
+      const q = subj.questions[p10sIndex];
+      const meta = document.getElementById('p10sMeta');
+      const stem = document.getElementById('p10sStem');
+      const optsEl = document.getElementById('p10sOptions');
+      const reveal = document.getElementById('p10sRevealBox');
+
+      if (meta) meta.textContent = `Câu ${p10sIndex + 1} / ${subj.questions.length} • ${q.clo}`;
+      if (stem) {
+        stem.innerHTML = formatMathText(q.stem);
+        renderMathInElement(stem);
+      }
+      if (reveal) {
+        reveal.classList.add('hidden');
+        reveal.innerHTML = '';
+      }
+      if (optsEl) {
+        optsEl.innerHTML = q.options
+          .map(
+            (opt, oIdx) => `
+            <button type="button" onclick="reveal10sAnswer(${oIdx})" class="p10s-opt-btn text-left p-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 text-xs sm:text-sm font-semibold text-slate-800 cursor-pointer">
+              <span class="font-mono font-bold mr-1.5">${String.fromCharCode(65 + oIdx)}.</span>${formatMathText(opt)}
+            </button>
+          `
+          )
+          .join('');
+        renderMathInElement(optsEl);
+      }
+      update10sProgressUI();
+    }
+
+    function reveal10sAnswer(pickedIdx) {
+      const subj = getActiveSubject();
+      if (!subj || subj.questions.length === 0) return;
+      const q = subj.questions[p10sIndex];
+      const reveal = document.getElementById('p10sRevealBox');
+      if (!reveal) return;
+
+      reveal.classList.remove('hidden');
+      reveal.innerHTML = `
+        <div class="font-extrabold">Đáp án đúng: ${String.fromCharCode(65 + q.answer)}. ${q.options[q.answer]} ${
+          pickedIdx !== undefined ? `(Bạn chọn ${String.fromCharCode(65 + pickedIdx)})` : ''
+        }</div>
+        ${q.explanation ? `<div class="text-xs mt-1">${formatMathText(q.explanation)}</div>` : ''}
+      `;
+      renderMathInElement(reveal);
+    }
+
+    function start10sCountdownLoop() {
+      if (p10sTimer) clearInterval(p10sTimer);
+      p10sTimer = setInterval(() => {
+        if (!p10sRunning) return;
+        p10sTimeLeft = Math.max(0, Number((p10sTimeLeft - 0.1).toFixed(1)));
+        update10sProgressUI();
+        if (p10sTimeLeft <= 0) {
+          reveal10sAnswer();
+          p10sRunning = false;
+          clearInterval(p10sTimer);
+          const btn = document.getElementById('toggle10sBtn');
+          if (btn) btn.textContent = '▶ Câu tiếp theo';
+        }
+      }, 100);
+    }
+
+    function next10sSlideManual() {
+      load10sSlide(p10sIndex + 1);
+      if (p10sRunning) start10sCountdownLoop();
+    }
+
+    function update10sProgressUI() {
+      const cdEl = document.getElementById('p10sCountdown');
+      const barEl = document.getElementById('p10sProgressBar');
+      if (cdEl) cdEl.textContent = `${p10sTimeLeft.toFixed(1)}s`;
+      if (barEl) barEl.style.width = `${Math.max(0, Math.min(100, (p10sTimeLeft / 10) * 100))}%`;
+    }
+
+    // =========================================================================
+    // 13. SAO LƯU & KHÔI PHỤC JSON
+    // =========================================================================
+    function downloadBackupJson() {
+      const jsonStr = JSON.stringify(appState, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `unimaster-pro-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Đã tải file sao lưu JSON!', 'success');
+    }
+
+    function applyJsonBackupString(rawJson) {
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (!parsed || !Array.isArray(parsed.subjects) || parsed.subjects.length === 0) {
+          return showToast('File JSON không đúng cấu trúc dữ liệu của UniMaster Pro!', 'error');
+        }
+        appState = parsed;
+        saveState();
+        refreshAllUI();
+        switchTab(appState.activeTab || 'overview');
+        showToast('Đã khôi phục dữ liệu thành công!', 'success');
+      } catch (err) {
+        showToast('JSON không hợp lệ: ' + err.message, 'error');
+      }
+    }
+
+    async function handleRestoreJsonFile(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        applyJsonBackupString(text);
+      } catch (err) {
+        showToast('Không thể đọc file JSON: ' + err.message, 'error');
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    async function resetDefaultData() {
+      const ok = await askConfirm(
+        'Khôi phục mặc định',
+        'Thao tác này sẽ ghi đè dữ liệu hiện tại bằng dữ liệu mẫu ban đầu. Tiếp tục?'
+      );
+      if (!ok) return;
+      appState = createDefaultState();
+      saveState();
+      refreshAllUI();
+      switchTab('overview');
+      showToast('Đã khôi phục dữ liệu mặc định!', 'success');
+    }
+
+    // =========================================================================
+    // 14. ĐỒNG BỘ UI & KHỞI CHẠY ỨNG DỤNG
+    // =========================================================================
+    function refreshAllUI() {
+      refreshSubjectDropdown();
+      populateChapterSelects();
+      renderOverview();
+      renderChaptersTab();
+      renderQuestionBankList();
+      renderFlashcardView();
+      updateExamAvailabilityHint();
+      updateDirectLinkUI();
+    }
+
+    function bindEvents() {
+      const on = (id, ev, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(ev, handler);
+      };
+
+      // Subject switcher & link copy
+      on('subjectSelect', 'change', (e) => {
+        appState.activeSubjectId = e.target.value;
+        selectedChapterId = null;
+        flashcardIndex = 0;
+        flashcardShuffleSeed = [];
+        saveState();
+        refreshAllUI();
+      });
+      on('copyDirectLinkBtn', 'click', copyDirectLink);
+
+      // Invite code modal
+      on('openInviteModalBtn', 'click', openInviteModal);
+      on('closeInviteModalBtn', 'click', closeInviteModal);
       on('saveInviteCodeBtn', 'click', () => {
         const inp = document.getElementById('customInviteCodeInput');
-        if (!inp) return;
-        const code = sanitizeInviteCode(inp.value);
-        inp.value = code;
-        applyCustomInviteCode(code, `Đã thiết lập mã giới thiệu của bạn: ${code}`);
+        applyCustomInviteCode(inp ? inp.value : '', 'Đã áp dụng mã giới thiệu mới!');
       });
       on('copyInviteCodeOnlyBtn', 'click', copyInviteCodeOnly);
       on('copyInviteLinkBtn', 'click', copyDirectLink);
       on('pushInviteCloudBtn', 'click', pushCurrentStateToInviteCode);
-      on('pullInviteCloudBtn', 'click', () => pullStateFromInviteCode(appState.inviteCode));
-      on('joinByInviteCodeBtn', 'click', async () => {
-        const joinInp = document.getElementById('friendJoinCodeInput');
-        if (!joinInp || !joinInp.value.trim()) {
-          return showToast('Vui lòng nhập mã giới thiệu của bạn bè!', 'warning');
-        }
-        const code = sanitizeInviteCode(joinInp.value);
-        joinInp.value = code;
-        applyCustomInviteCode(code, `Đang tham gia mã giới thiệu ${code}...`);
-        await pullStateFromInviteCode(code);
-        closeInviteModal();
+      on('pullInviteCloudBtn', 'click', () => {
+        const inp = document.getElementById('customInviteCodeInput');
+        pullStateFromInviteCode(inp ? inp.value : appState.inviteCode);
       });
-
-      // Nav tabs
-      document.querySelectorAll('.nav-tab').forEach((btn) => {
-        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      on('joinByInviteCodeBtn', 'click', () => {
+        const joinInp = document.getElementById('friendJoinCodeInput');
+        const targetCode = sanitizeInviteCode(joinInp ? joinInp.value : '');
+        applyCustomInviteCode(targetCode, `Đã kích hoạt mã giới thiệu ${targetCode}!`);
+        pullStateFromInviteCode(targetCode);
       });
 
       // Subject modal
@@ -1980,11 +3689,16 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
       on('closeSubjectModalBtn', 'click', closeSubjectModal);
       on('createSubjectBtn', 'click', createNewSubject);
 
+      // Navigation tabs
+      document.querySelectorAll('.nav-tab').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
       // Overview & Matrix
       on('saveMatrixBtn', 'click', saveMatrixFromUI);
       on('autoFillMatrixBtn', 'click', autoSuggestMatrix);
       on('clearHistoryBtn', 'click', async () => {
-        const ok = await askConfirm('Xóa lịch sử thi', 'Xóa toàn bộ lịch sử bài thi thử đã lưu?');
+        const ok = await askConfirm('Xóa lịch sử thi', 'Xóa toàn bộ lịch sử làm bài thi thử?');
         if (!ok) return;
         appState.examHistory = [];
         saveState();
@@ -1998,56 +3712,48 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
       on('deleteChapterBtn', 'click', deleteSelectedChapter);
       on('chapterSummaryInput', 'input', updateChapterKatexPreview);
       on('insertSampleFormulaBtn', 'click', () => {
-        const ta = document.getElementById('chapterSummaryInput');
-        if (!ta) return;
-        ta.value += '\nCông thức mẫu: $$\\bar{x} = \\frac{1}{n}\\sum_{i=1}^n x_i$$';
+        const sumInp = document.getElementById('chapterSummaryInput');
+        if (!sumInp) return;
+        sumInp.value += '\n$$\\bar{x} = \\frac{1}{n}\\sum_{i=1}^n x_i$$';
         updateChapterKatexPreview();
       });
 
-      // Questions & Import
-      on('questionFileInput', 'change', handleQuestionFileUpload);
+      // Question Bank & Import
       on('parseImportBtn', 'click', runImportQuestions);
+      on('questionFileInput', 'change', handleQuestionFileUpload);
+      on('fillSampleImportBtn', 'click', () => {
+        const area = document.getElementById('importTextArea');
+        if (!area) return;
+        area.value = `Câu 1 [Chương 2]: Công thức tính giá trị hàng hóa theo C. Mác là gì?
+A. W = c + v + m
+B. W = c - v + m
+C. W = v + m
+D. W = c + v
+Đáp án: A
+Giải thích: Giá trị hàng hóa gồm tư bản bất biến (c), tư bản khả biến (v) và giá trị thặng dư (m).`;
+      });
       on('addSingleQuestionBtn', 'click', addSingleQuestion);
       on('filterQChapter', 'change', renderQuestionBankList);
       on('filterQClo', 'change', renderQuestionBankList);
       on('searchQInput', 'input', renderQuestionBankList);
-      on('fillSampleImportBtn', 'click', () => {
-        const importArea = document.getElementById('importTextArea');
-        if (!importArea) return;
-        importArea.value =
-`Câu 1 [Chương 3]: Độ lệch chuẩn là căn bậc hai của chỉ tiêu nào?
-A. Phương sai
-B. Khoảng biến thiên
-C. Số bình quân
-D. Mốt
-Đáp án: A
-Giải thích: Độ lệch chuẩn $s = \\sqrt{s^2}$.
 
-Câu 2: Phân tích tác động của sự thay đổi giá cả đến khối lượng hàng hóa tiêu thụ thuộc mức độ nhận thức nào?
-A. Nhớ khái niệm
-B. Phân tích mối quan hệ
-C. Vẽ biểu đồ
-D. Đếm số lượng
-Đáp án: B`;
-      });
-
-      // Exam Generator & Runner
+      // Exam Runner
       on('examModeSelect', 'change', updateExamAvailabilityHint);
       on('examSingleChapter', 'change', updateExamAvailabilityHint);
       on('startExamBtn', 'click', startExamSession);
       on('submitExamBtn', 'click', () => submitExamSession(false));
       on('backToExamSetupBtn', 'click', backToExamSetup);
 
-      // Flashcards 3D
+      // Flashcards
       on('flashcardChapterFilter', 'change', () => {
         flashcardIndex = 0;
         renderFlashcardView();
       });
+      on('shuffleFlashcardsBtn', 'click', shuffleFlashcardDeck);
       on('prevFlashcardBtn', 'click', () => stepFlashcard(-1));
       on('nextFlashcardBtn', 'click', () => stepFlashcard(1));
-      on('shuffleFlashcardsBtn', 'click', shuffleFlashcardDeck);
 
-      // Casio fx-570VN PLUS
+      // Calculator
       on('calcAngleModeBtn', 'click', toggleCalcAngleMode);
       on('calcToolModeBtn', 'click', cycleCalcToolMode);
       on('calcExprInput', 'keydown', (e) => {
@@ -2061,43 +3767,55 @@ D. Đếm số lượng
       on('runIntegralBtn', 'click', runNumericalIntegral);
       on('runQuadBtn', 'click', solveQuadraticEquation);
 
-      // Scratchpad (Pointer + Touch + Mouse + Resize)
-      const canvas = document.getElementById('scratchCanvas');
-      if (canvas) {
-        canvas.addEventListener('pointerdown', startScratchDraw);
-        canvas.addEventListener('pointermove', moveScratchDraw);
-        window.addEventListener('pointerup', endScratchDraw);
-        canvas.addEventListener('touchstart', startScratchDraw, { passive: false });
-        canvas.addEventListener('touchmove', moveScratchDraw, { passive: false });
-        window.addEventListener('touchend', endScratchDraw, { passive: false });
-      }
-
+      // Scratchpad
       document.querySelectorAll('.pen-color').forEach((btn) => {
         btn.addEventListener('click', () => {
           isEraserMode = false;
-          currentPenColor = btn.dataset.pen;
-          const eraserBtn = document.getElementById('eraserModeBtn');
-          if (eraserBtn) eraserBtn.classList.remove('bg-indigo-100', 'border-indigo-400');
+          currentPenColor = btn.dataset.pen || '#0f172a';
           document.querySelectorAll('.pen-color').forEach((b) => b.classList.remove('ring-2', 'ring-offset-2', 'ring-indigo-600'));
           btn.classList.add('ring-2', 'ring-offset-2', 'ring-indigo-600');
         });
       });
-
       on('penSizeSelect', 'change', (e) => {
         currentPenSize = parseInt(e.target.value, 10) || 4;
       });
-
       on('eraserModeBtn', 'click', () => {
         isEraserMode = !isEraserMode;
-        const btn = document.getElementById('eraserModeBtn');
-        if (btn) {
-          btn.classList.toggle('bg-indigo-100', isEraserMode);
-          btn.classList.toggle('border-indigo-400', isEraserMode);
-        }
-        showToast(isEraserMode ? 'Đang bật chế độ tẩy' : 'Đã chuyển về bút viết', 'info');
+        showToast(isEraserMode ? 'Đã bật chế độ tẩy.' : 'Đã chuyển về chế độ bút vẽ.', 'info');
       });
-
       on('clearScratchBtn', 'click', clearScratchCanvas);
+
+      const canvas = document.getElementById('scratchCanvas');
+      if (canvas) {
+        canvas.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          isDrawingScratch = true;
+          const rect = canvas.getBoundingClientRect();
+          lastScratchPt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        });
+        canvas.addEventListener('pointermove', (e) => {
+          if (!isDrawingScratch || !lastScratchPt) return;
+          e.preventDefault();
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          const rect = canvas.getBoundingClientRect();
+          const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+          ctx.beginPath();
+          ctx.moveTo(lastScratchPt.x, lastScratchPt.y);
+          ctx.lineTo(pt.x, pt.y);
+          ctx.strokeStyle = isEraserMode ? '#fcfcfd' : currentPenColor;
+          ctx.lineWidth = isEraserMode ? currentPenSize * 3 : currentPenSize;
+          ctx.stroke();
+          lastScratchPt = pt;
+        });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+          canvas.addEventListener(ev, endScratchDraw);
+        });
+        canvas.addEventListener('touchstart', startScratchDraw, { passive: false });
+        canvas.addEventListener('touchmove', moveScratchDraw, { passive: false });
+        canvas.addEventListener('touchend', endScratchDraw, { passive: false });
+      }
+
       window.addEventListener('resize', () => {
         if (appState.activeTab === 'scratchpad') {
           resizeScratchCanvas();
@@ -2108,46 +3826,48 @@ D. Đếm số lượng
       on('toggle10sBtn', 'click', toggle10sPresentation);
       on('next10sBtn', 'click', next10sSlideManual);
 
-      // Backup & Restore + GitHub Pages
+      // Backup & GitHub Pages
       on('downloadIndexHtmlBtn', 'click', downloadGitHubPagesHtml);
       on('downloadBackupJsonBtn', 'click', downloadBackupJson);
       on('syncStorageNowBtn', 'click', () => {
         saveState();
-        showToast('Đã đồng bộ dữ liệu vào localStorage và IndexedDB!', 'success');
+        showToast('Đã đồng bộ dữ liệu vào localStorage & IndexedDB!', 'success');
       });
       on('restoreJsonFileInput', 'change', handleRestoreJsonFile);
       on('applyPastedJsonBtn', 'click', () => {
         const preview = document.getElementById('backupJsonPreview');
-        if (!preview) return;
-        applyJsonBackupString(preview.value);
+        if (preview) applyJsonBackupString(preview.value);
       });
       on('resetDefaultDataBtn', 'click', resetDefaultData);
+
+      // Hash change listener
+      window.addEventListener('hashchange', () => {
+        parseUrlHashParams();
+        refreshAllUI();
+        switchTab(appState.activeTab);
+      });
     }
 
-    window.addEventListener('DOMContentLoaded', async () => {
-      try {
-        await loadInitialState();
-        parseUrlHashParams();
-        bindEvents();
-        refreshAllUI();
-        switchTab(appState.activeTab || 'overview');
-        saveState();
-        window.onCloudReadyCallback = () => {
-          updateInviteSyncStatus();
-          if (window.UniMasterCloud && window.UniMasterCloud.isReady()) {
-            window.UniMasterCloud.subscribeRoom(appState.inviteCode || 'OU-POLI2026', (remoteState) => {
-              if (remoteState && Array.isArray(remoteState.subjects) && remoteState.subjects.length > 0) {
-                appState = { ...remoteState, inviteCode: sanitizeInviteCode(appState.inviteCode) };
-                saveState();
-                refreshAllUI();
-              }
-            });
+    window.onCloudReadyCallback = function () {
+      updateInviteSyncStatus();
+      const code = sanitizeInviteCode(appState.inviteCode || 'OU-POLI2026');
+      if (window.UniMasterCloud && window.UniMasterCloud.isReady()) {
+        window.UniMasterCloud.subscribeRoom(code, (remoteState) => {
+          if (remoteState && Array.isArray(remoteState.subjects) && remoteState.subjects.length > 0) {
+            appState = { ...remoteState, inviteCode: code };
+            saveState();
+            refreshAllUI();
           }
-        };
-      } catch (err) {
-        console.error('Initialization error:', err);
-        showToast('Đã xảy ra lỗi khi khởi tạo ứng dụng.', 'error');
+        });
       }
+    };
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      await loadInitialState();
+      parseUrlHashParams();
+      bindEvents();
+      refreshAllUI();
+      switchTab(appState.activeTab || 'overview');
     });
   </script>
 </body>
