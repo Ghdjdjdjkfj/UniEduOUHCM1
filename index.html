@@ -99,12 +99,32 @@
       max-width: 100%;
     }
   </style>
+  <script>
+    window.sanitizeInviteCode = function (rawCode) {
+      const cleaned = String(rawCode || '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32);
+      return cleaned || 'OU-POLI2026';
+    };
+  </script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const sanitizeCodeFn = (c) => {
+      const cleaned = String(c || '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32);
+      return cleaned || 'OU-POLI2026';
+    };
     let db = null;
     let auth = null;
     let currentCloudUser = null;
@@ -129,7 +149,7 @@
           getUserId: () => currentCloudUser ? currentCloudUser.uid : null,
           async pushRoomState(inviteCode, stateObj) {
             if (!db || !currentCloudUser) return false;
-            const cleanCode = sanitizeInviteCode(inviteCode);
+            const cleanCode = sanitizeCodeFn(inviteCode);
             if (!cleanCode) return false;
             const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'unimaster_invite_rooms', cleanCode);
             await setDoc(roomRef, {
@@ -142,7 +162,7 @@
           },
           async pullRoomState(inviteCode) {
             if (!db || !currentCloudUser) return null;
-            const cleanCode = sanitizeInviteCode(inviteCode);
+            const cleanCode = sanitizeCodeFn(inviteCode);
             if (!cleanCode) return null;
             const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'unimaster_invite_rooms', cleanCode);
             const snap = await getDoc(roomRef);
@@ -157,7 +177,7 @@
               unsubscribeRoom = null;
             }
             if (!db || !currentCloudUser) return;
-            const cleanCode = sanitizeInviteCode(inviteCode);
+            const cleanCode = sanitizeCodeFn(inviteCode);
             if (!cleanCode) return;
             const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'unimaster_invite_rooms', cleanCode);
             unsubscribeRoom = onSnapshot(roomRef, (snap) => {
@@ -1643,13 +1663,19 @@ Hoặc dán mảng JSON câu hỏi [{ stem, options, answer, chapterId, clo, exp
 
     async function readIndexedDB() {
       try {
-        const db = await openIndexedDB();
-        return await new Promise((resolve) => {
-          const tx = db.transaction(IDB_STORE, 'readonly');
-          const req = tx.objectStore(IDB_STORE).get('current_state');
-          req.onsuccess = () => resolve(req.result ? req.result.data : null);
-          req.onerror = () => resolve(null);
-        });
+        const db = await Promise.race([
+          openIndexedDB(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('IDB timeout')), 1200))
+        ]);
+        return await Promise.race([
+          new Promise((resolve) => {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const req = tx.objectStore(IDB_STORE).get('current_state');
+            req.onsuccess = () => resolve(req.result ? req.result.data : null);
+            req.onerror = () => resolve(null);
+          }),
+          new Promise((resolve) => setTimeout(() => resolve(null), 1200))
+        ]);
       } catch (_) {
         return null;
       }
@@ -3863,11 +3889,23 @@ Giải thích: Giá trị hàng hóa gồm tư bản bất biến (c), tư bản
     };
 
     window.addEventListener('DOMContentLoaded', async () => {
-      await loadInitialState();
-      parseUrlHashParams();
-      bindEvents();
-      refreshAllUI();
-      switchTab(appState.activeTab || 'overview');
+      try {
+        await loadInitialState();
+      } catch (_) {}
+      try {
+        parseUrlHashParams();
+      } catch (_) {}
+      try {
+        bindEvents();
+      } catch (_) {}
+      try {
+        refreshAllUI();
+        switchTab(appState.activeTab || 'overview');
+      } catch (err) {
+        appState = createDefaultState();
+        refreshAllUI();
+        switchTab('overview');
+      }
     });
   </script>
 </body>
