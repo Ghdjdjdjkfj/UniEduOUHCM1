@@ -839,7 +839,7 @@
     ];
 
     let myAppState = {
-      currentUser: { username: 'Admin', role: 'admin' },
+      currentUser: null,
       view: 'question_bank',
       subjects: [...defaultSubjects],
       selectedSubject: 'Chủ nghĩa xã hội khoa học',
@@ -5414,6 +5414,25 @@ Hãy đưa ra nhận xét chi tiết điểm mạnh, điểm yếu và lộ trì
           `;
           statsCard.insertBefore(box, statsCard.children[1]);
         }
+      }
+    };
+
+
+    const _prevRenderV54 = renderUI;
+    renderUI = function() {
+      if (myAppState.currentUser && myAppState.currentUser.role !== 'admin') {
+        if (['statistics', 'admin_panel', 'word_import'].includes(myAppState.view)) {
+          myAppState.view = 'question_bank';
+        }
+      }
+      _prevRenderV54();
+      if (myAppState.currentUser && myAppState.currentUser.role !== 'admin') {
+        document.querySelectorAll('button[onclick="navTo(\'word_import\')"]').forEach(b => b.style.display = 'none');
+        document.querySelectorAll('button[onclick="importQuickPasteQuestionsToBank()"]').forEach(b => {
+          const box = b.closest('.bg-gradient-to-r');
+          if (box) box.style.display = 'none';
+        });
+        document.querySelectorAll('button[onclick^="saveFullQuestionMeta"], button[onclick^="saveQuestionNoteAndVideo"], button[onclick^="openFullEditQuestionModal"]').forEach(b => b.style.display = 'none');
       }
     };
 
