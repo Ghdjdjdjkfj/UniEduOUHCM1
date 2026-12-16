@@ -5418,23 +5418,225 @@ Hãy đưa ra nhận xét chi tiết điểm mạnh, điểm yếu và lộ trì
     };
 
 
-    const _prevRenderV54 = renderUI;
-    renderUI = function() {
-      if (myAppState.currentUser && myAppState.currentUser.role !== 'admin') {
-        if (['statistics', 'admin_panel', 'word_import'].includes(myAppState.view)) {
-          myAppState.view = 'question_bank';
+    // =========================================================================
+    // BẢN VÁ PHÂN QUYỀN CHẶT CHẼ (ADMIN VS HỌC SINH) & THỜI GIAN GIAO BÀI
+    // =========================================================================
+    (function applyStrictRoleAndSchedulePatch() {
+      const isAdmin = () => myAppState.currentUser && myAppState.currentUser.role === 'admin';
+
+      // 1. Khóa cứng toàn bộ hàm tạo/sửa/xóa của Giảng viên (Học sinh gọi sẽ bị chặn)
+      const adminOnlyFunctions = [
+        'openTopVideoRecorder',
+        'createNewAzotaExam',
+        'saveNewAzotaExam',
+        'deleteExam',
+        'deleteQuestion',
+        'saveFullQuestionMeta',
+        'saveQuestionNoteAndVideo',
+        'openFullEditQuestionModal',
+        'importQuickPasteQuestionsToBank',
+        'addNewStudentAccount',
+        'deleteStudent',
+        'addNewSubject',
+        'addNewRoadmap',
+        'deleteRoadmap',
+        'retryWrongQuestionsFromExam'
+      ];
+
+      adminOnlyFunctions.forEach(fnName => {
+        if (typeof window[fnName] === 'function') {
+          const originalFn = window[fnName];
+          window[fnName] = function(...args) {
+            if (!isAdmin()) {
+              alert('⛔ Truy cập bị từ chối! Chức năng này chỉ dành riêng cho Giảng viên (Admin).');
+              return;
+            }
+            return originalFn.apply(this, args);
+          };
         }
+      });
+
+      // 2. Chặn mở Modal quản trị nếu không phải Admin
+      if (typeof window.openModal === 'function') {
+        const origOpenModal = window.openModal;
+        window.openModal = function(modalId) {
+          const restrictedModals = [
+            'modalAddSubject',
+            'modalLec',
+            'modalCreateAzotaExam',
+            'modalAddStudent',
+            'modalFullEditQuestion'
+          ];
+          if (!isAdmin() && restrictedModals.includes(modalId)) {
+            alert('⛔ Chỉ Giảng viên (Admin) mới được sử dụng công cụ này!');
+            return;
+          }
+          return origOpenModal.apply(this, arguments);
+        };
       }
-      _prevRenderV54();
-      if (myAppState.currentUser && myAppState.currentUser.role !== 'admin') {
-        document.querySelectorAll('button[onclick="navTo(\'word_import\')"]').forEach(b => b.style.display = 'none');
-        document.querySelectorAll('button[onclick="importQuickPasteQuestionsToBank()"]').forEach(b => {
-          const box = b.closest('.bg-gradient-to-r');
-          if (box) box.style.display = 'none';
-        });
-        document.querySelectorAll('button[onclick^="saveFullQuestionMeta"], button[onclick^="saveQuestionNoteAndVideo"], button[onclick^="openFullEditQuestionModal"]').forEach(b => b.style.display = 'none');
+
+      // 3. Chặn Học sinh vào bài kiểm tra ngoài Thời gian giao bài (Mở đề - Hạn nộp)
+      if (typeof window.startAzotaExam === 'function') {
+        const origStartExam = window.startAzotaExam;
+        window.startAzotaExam = function(examId) {
+          const exam = (myAppState.exams || []).find(e => e.id === examId);
+          if (exam && !isAdmin()) {
+            const now = new Date();
+            if (exam.startTime && now < new Date(exam.startTime)) {
+              alert(`⏳ Chưa đến giờ mở đề!\nThời gian bắt đầu làm bài: ${new Date(exam.startTime).toLocaleString('vi-VN')}`);
+              return;
+            }
+            if (exam.endTime && now > new Date(exam.endTime)) {
+              alert(`🔒 Đã hết thời gian giao bài!\nHạn chót nộp bài là: ${new Date(exam.endTime).toLocaleString('vi-VN')}`);
+              return;
+            }
+          }
+          return origStartExam.apply(this, arguments);
+        };
       }
-    };
+
+      // 4. Hàm cài đặt / sửa Thời gian giao bài dành riêng cho Admin trên từng đề thi
+      window.setExamScheduleByAdmin = function(examId) {
+        if (!isAdmin()) return;
+        const exam = (myAppState.exams || []).find(e => e.id === examId);
+        if (!exam) return;
+
+        const currentStart = exam.startTime || '';
+        const currentEnd = exam.endTime || '';
+        const startInput = prompt(
+          'Nhập thời gian MỞ ĐỀ (Định dạng YYYY-MM-DD HH:MM, VD: 2026-12-17 08:00)\nĐể trống nếu mở ngay:',
+          currentStart.replace('T', ' ')
+        );
+        if (startInput === null) return;
+
+        const endInput = prompt(
+          'Nhập thời gian ĐÓNG ĐỀ / HẠN NỘP (Định dạng YYYY-MM-DD HH:MM, VD: 2026-12-17 23:59)\nĐể trống nếu không giới hạn:',
+          currentEnd.replace('T', ' ')
+        );
+        if (endInput === null) return;
+
+        const parsedStart = startInput.trim() ? startInput.trim().replace(' ', 'T') : '';
+        const parsedEnd = endInput.trim() ? endInput.trim().replace(' ', 'T') : '';
+
+        if (parsedStart && isNaN(new Date(parsedStart).getTime())) {
+          return alert('Sai định dạng giờ mở đề! Vui lòng nhập theo mẫu: 2026-12-17 08:00');
+        }
+        if (parsedEnd && isNaN(new Date(parsedEnd).getTime())) {
+          return alert('Sai định dạng hạn nộp! Vui lòng nhập theo mẫu: 2026-12-17 23:59');
+        }
+        if (parsedStart && parsedEnd && new Date(parsedStart) >= new Date(parsedEnd)) {
+          return alert('Thời gian đóng đề phải sau thời gian mở đề!');
+        }
+
+        exam.startTime = parsedStart;
+        exam.endTime = parsedEnd;
+        if (typeof saveAllToFirebaseAndLocal === 'function') saveAllToFirebaseAndLocal();
+        else localStorage.setItem('oukthp_state_v5', JSON.stringify(myAppState));
+        alert('✅ Đã lưu thời gian giao bài kiểm tra!');
+        renderUI();
+      };
+
+      // 5. Ghi đè renderUI để ẩn toàn bộ công cụ Giảng viên khi Học sinh đăng nhập
+      const _prevRender = renderUI;
+      renderUI = function() {
+        if (myAppState.currentUser && !isAdmin()) {
+          // Chặn truy cập các trang quản trị / nhập liệu / bài rèn luyện nâng cao
+          const blockedViews = ['statistics', 'admin_panel', 'word_import', 'question_bank', 'flashcards'];
+          if (blockedViews.includes(myAppState.view)) {
+            myAppState.view = 'home';
+          }
+        }
+
+        _prevRender();
+
+        if (!myAppState.currentUser) return;
+
+        if (!isAdmin()) {
+          // Ẩn các tab/công cụ của Giảng viên (Ngân hàng câu hỏi, Nhập Word, Flashcard/Rèn luyện, Quay video, Note)
+          document.querySelectorAll(
+            'button[onclick*="word_import"], ' +
+            'button[onclick*="question_bank"], ' +
+            'button[onclick*="flashcards"], ' +
+            'button[onclick*="openTopVideoRecorder"], ' +
+            'button[onclick*="toggleTopQuickNote"]'
+          ).forEach(el => {
+            if (!el.closest('header > div:first-child')) {
+              el.remove();
+            } else {
+              el.setAttribute('onclick', "navTo('home')");
+            }
+          });
+
+          // Ẩn khung nhập nhanh câu hỏi, nút thêm tài liệu, nút tạo đề thi, nút xóa/sửa
+          document.querySelectorAll(
+            'button[onclick*="importQuickPasteQuestionsToBank"], ' +
+            'button[onclick*="modalCreateAzotaExam"], ' +
+            'button[onclick*="modalLec"], ' +
+            'button[onclick*="modalAddSubject"], ' +
+            'button[onclick^="saveFullQuestionMeta"], ' +
+            'button[onclick^="saveQuestionNoteAndVideo"], ' +
+            'button[onclick^="openFullEditQuestionModal"], ' +
+            'button[onclick^="deleteExam"], ' +
+            'button[onclick^="deleteQuestion"], ' +
+            'button[onclick^="deleteRoadmap"]'
+          ).forEach(el => {
+            const quickBox = el.closest('.bg-gradient-to-r');
+            if (quickBox && el.getAttribute('onclick')?.includes('importQuickPaste')) {
+              quickBox.remove();
+            } else {
+              el.remove();
+            }
+          });
+
+          // Kiểm tra trạng thái mở/đóng đề trên danh sách bài kiểm tra của Học sinh
+          if (myAppState.view === 'exam_list') {
+            const now = new Date();
+            document.querySelectorAll('button[onclick^="startAzotaExam"]').forEach(btn => {
+              const match = btn.getAttribute('onclick').match(/startAzotaExam\('([^']+)'\)/);
+              if (!match) return;
+              const exam = (myAppState.exams || []).find(e => e.id === match[1]);
+              if (!exam) return;
+
+              const infoBox = btn.closest('.rounded-2xl')?.querySelector('div');
+              if (infoBox && (exam.startTime || exam.endTime)) {
+                const timeBadge = document.createElement('div');
+                timeBadge.className = 'text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg mt-2';
+                const startTxt = exam.startTime ? new Date(exam.startTime).toLocaleString('vi-VN') : 'Tự do';
+                const endTxt = exam.endTime ? new Date(exam.endTime).toLocaleString('vi-VN') : 'Không giới hạn';
+                timeBadge.innerHTML = `<i class="fa-regular fa-calendar-check mr-1"></i> Giao bài: ${startTxt} ➔ ${endTxt}`;
+                infoBox.appendChild(timeBadge);
+              }
+
+              if ((exam.startTime && now < new Date(exam.startTime)) || (exam.endTime && now > new Date(exam.endTime))) {
+                btn.disabled = true;
+                btn.className = 'bg-gray-300 text-gray-600 px-5 py-2 rounded-xl text-xs font-bold cursor-not-allowed flex items-center gap-1.5';
+                btn.innerHTML = `<i class="fa-solid fa-lock"></i> ${now < new Date(exam.startTime) ? 'Chưa mở đề' : 'Đã hết hạn'}`;
+              }
+            });
+          }
+        } else {
+          // Nếu là ADMIN: Thêm nút "Cài giờ giao bài" vào từng thẻ đề thi ở trang Thi thử Azota
+          if (myAppState.view === 'exam_list') {
+            document.querySelectorAll('button[onclick^="startAzotaExam"]').forEach(btn => {
+              const match = btn.getAttribute('onclick').match(/startAzotaExam\('([^']+)'\)/);
+              if (!match) return;
+              const examId = match[1];
+              const exam = (myAppState.exams || []).find(e => e.id === examId);
+              const parentActions = btn.parentElement;
+
+              if (parentActions && !parentActions.querySelector('.btn-set-schedule')) {
+                const schedBtn = document.createElement('button');
+                schedBtn.type = 'button';
+                schedBtn.className = 'btn-set-schedule bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1';
+                schedBtn.innerHTML = `<i class="fa-regular fa-clock"></i> ${exam?.startTime || exam?.endTime ? 'Sửa giờ giao' : 'Cài giờ giao bài'}`;
+                schedBtn.onclick = () => setExamScheduleByAdmin(examId);
+                parentActions.insertBefore(schedBtn, btn);
+              }
+            });
+          }
+        }
+      };
+    })();
 
     bootApp();
   </script>
