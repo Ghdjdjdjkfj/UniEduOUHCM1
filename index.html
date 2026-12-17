@@ -1156,6 +1156,7 @@
     async function handleWordUpload(event) {
       const files = Array.from(event.target.files || []);
       if (files.length === 0) return;
+      event.target.value = ''; // Cho phép tải lại cùng một file ở lần sau.
 
       const statusEl = document.getElementById('wordParseStatus');
       if (statusEl) statusEl.innerHTML = `<i class="fa-solid fa-spinner animate-spin mr-1"></i> Đang đọc, bóc tách và cấp mã ID xxxxxx cho ${files.length} tệp Word (.docx)...`;
@@ -1180,6 +1181,9 @@
         alert('Không tìm thấy câu hỏi nào trong tệp! Hãy kiểm tra định dạng câu hỏi (VD: Câu 1. Nội dung... A. ... B. ... C. ... D. ...).');
       }
 
+      const withAnswer = extractedAll.filter(q => q.answerSource !== 'unconfirmed').length;
+      const withExplanation = extractedAll.filter(q => q.explanation && q.explanation.trim()).length;
+      if (statusEl) statusEl.innerHTML = `<span class="text-emerald-700 font-bold">Đã đọc ${extractedAll.length} câu • Nhận diện đáp án ${withAnswer}/${extractedAll.length} • Có giải thích ${withExplanation}/${extractedAll.length}. Hãy kiểm tra trước khi lưu.</span>`;
       myAppState.parsedPreview = extractedAll;
       renderUI();
     }
@@ -1187,109 +1191,113 @@
     function parseQuestionsFromDocx(htmlContent, rawText, subjectName, batchSoFar = []) {
       const tempDiv = document.createElement('div');
       tempDiv.innerHTML = htmlContent || '';
+      const contentNodes = Array.from(tempDiv.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,td'));
+      const orderedLines = [];
+      const boldOptionLines = new Set();
 
-      const boldLines = new Set();
-      tempDiv.querySelectorAll('p, li, span, td, strong, b, u').forEach(p => {
-        const hasStrong = p.querySelector('strong, b, u') || ['STRONG', 'B', 'U'].includes(p.tagName);
-        if (hasStrong) {
-          const fullText = p.textContent.replace(/\u00A0/g, ' ').trim().toLowerCase();
-          if (fullText.length > 0) boldLines.add(fullText);
+      contentNodes.forEach(node => {
+        if (node.tagName === 'TD' && node.querySelector('p,li')) return;
+        const value = (node.innerText || node.textContent || '').replace(/\u00a0/g, ' ').trim();
+        if (!value) return;
+        orderedLines.push(value);
+        if (/^[*([{]?\s*[a-d]\s*[.：:)\]}]/i.test(value) &&
+            (node.querySelector('strong,b,u') || ['STRONG','B','U'].includes(node.tagName))) {
+          boldOptionLines.add(value.toLowerCase());
         }
       });
 
-      // Chuẩn hóa khoảng trắng Word & tách dòng khi A. B. C. D. nằm cùng 1 hàng ngang
-      const normalizedRaw = (rawText || '')
-        .replace(/\u00A0/g, ' ')
-        .replace(/\r\n/g, '\n')
-        .replace(/([;\.\?\!\)])\s+([\*\(\[]?[A-D]\s*[\.\:\)\]])/g, '$1\n$2')
-        .replace(/\s+([\*\(\[]?[B-D]\s*[\.\:\)\]])/g, '\n$1');
+      const baseLines = orderedLines.length ? orderedLines : (rawText || '').split(/\r?\n/);
+      const lines = [];
+      baseLines.forEach(value => {
+        const normalized = String(value).replace(/\u00a0/g, ' ').trim();
+        if (!normalized) return;
+        normalized.replace(/\s+(?=Giải thích(?:\s+chi\s*tiết)?\s*[:：])/ig, '\n')
+          .replace(/\s+(?=Đáp án đúng\s*[:：])/ig, '\n')
+          .split(/\r?\n/).forEach(piece => { if (piece.trim()) lines.push(piece.trim()); });
+      });
 
-      const lines = normalizedRaw.split('\n').map(l => l.trim()).filter(l => l.length > 0);
       const subjectChapters = [];
       myAppState.roadmaps.filter(r => r.subject === subjectName).forEach(r => {
         if (r.chapters) subjectChapters.push(...r.chapters);
       });
-
       let activeHeadingChapter = subjectChapters[0] || 'Chương 1: Nhập môn';
       const parsed = [];
       let currentQ = null;
+      const romanMap = { I:1, II:2, III:3, IV:4, V:5, VI:6, VII:7, VIII:8, IX:9 };
 
-      const romanMap = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9 };
-      const answerKeyMap = {};
-      const keyRegex = /(?:câu\s*)?(\d+)\s*[\.\-\:\)\s]+\s*([A-D])\b/gi;
-      lines.forEach(line => {
-        if (/đáp án|bảng đáp án/i.test(line) || (line.match(keyRegex) && line.match(keyRegex).length >= 3)) {
-          let m;
-          while ((m = keyRegex.exec(line)) !== null) {
-            answerKeyMap[parseInt(m[1])] = ['A', 'B', 'C', 'D'].indexOf(m[2].toUpperCase());
-          }
+      const finishQuestion = () => {
+        if (!currentQ) return;
+        if (currentQ.options.filter(Boolean).length >= 2) {
+          while (currentQ.options.length < 4) currentQ.options.push('Phương án khác');
+          currentQ.options = currentQ.options.slice(0, 4);
+          parsed.push(currentQ);
         }
-      });
+        currentQ = null;
+      };
 
       for (const line of lines) {
-        const chapHeaderMatch = line.match(/^chương\s*([1-9]|I{1,3}|IV|V|VI{0,3}|IX)\b/i);
-        if (chapHeaderMatch && line.length < 130) {
-          const rawIdx = chapHeaderMatch[1].toUpperCase();
-          const idx = (romanMap[rawIdx] || parseInt(rawIdx)) - 1;
-          if (subjectChapters[idx]) activeHeadingChapter = subjectChapters[idx];
+        if (/^(ngân hàng câu hỏi|theo ma trận đề|kiểm tra giữa kì|kiểm tra cuối kì|link website)/i.test(line)) continue;
+        const chap = line.match(/^(?:chương|chapter)\s*([1-9]|I{1,3}|IV|V|VI{0,3}|IX)\b/i);
+        if (chap && line.length < 180) {
+          const rawIdx = chap[1].toUpperCase();
+          const idx = (romanMap[rawIdx] || parseInt(rawIdx, 10)) - 1;
+          activeHeadingChapter = subjectChapters[idx] || line;
           continue;
         }
 
-        const optMatch = line.match(/^[\*\(\[]?\s*([A-D])\s*[\.\:\)\]]\s*(.+)/i);
-        const qMatch = !optMatch ? line.match(/^(?:câu\s*(?:hỏi\s*)?)?(\d+)(?:\s*[\.\:\)\-]\s*|\s+)(.+)/i) : null;
+        const answerMatch = line.match(/^đáp\s*án(?:\s*đúng)?\s*[:：\-]\s*([a-d])(?:\s*[\.\)\]:\-])?/i);
+        if (answerMatch && currentQ) {
+          currentQ.correct = ['A','B','C','D'].indexOf(answerMatch[1].toUpperCase());
+          currentQ.correctFromKey = true;
+          currentQ.answerSource = 'explicit';
+          continue;
+        }
 
+        const optMatch = line.match(/^[*([{]?\s*([a-d])\s*[.:\])}\]]\s*(.+)/i);
+        const qMatch = !optMatch ? line.match(/^(?:câu\s*(?:hỏi\s*)?)?(\d+)\s*[.:\)\-]\s*(.+)/i) : null;
         if (qMatch) {
-          if (currentQ && currentQ.options.length >= 2) {
-            while (currentQ.options.length < 4) currentQ.options.push('Phương án khác');
-            parsed.push(currentQ);
-          }
-          const qNum = parseInt(qMatch[1]);
-          const qText = qMatch[2].trim();
-          const detectedChap = detectChapterAutomatically(qText, activeHeadingChapter, subjectName);
-          const randomCode6 = generateUnique6DigitCode([...batchSoFar, ...parsed]);
-
+          finishQuestion();
           currentQ = {
             tempId: 'imp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            code6: randomCode6,
-            qNum,
+            code6: generateUnique6DigitCode([...batchSoFar, ...parsed]),
+            qNum: parseInt(qMatch[1], 10),
             subject: subjectName,
-            chapter: detectedChap,
-            text: qText,
-            options: [],
-            correct: answerKeyMap[qNum] !== undefined ? answerKeyMap[qNum] : 0,
-            explanation: '',
-            reviewNote: '',
-            videoUrl: '',
-            videoStatus: 'chua_quay'
+            chapter: activeHeadingChapter || detectChapterAutomatically(qMatch[2], activeHeadingChapter, subjectName),
+            text: qMatch[2].trim(),
+            options: [], correct: 0, correctFromKey: false,
+            answerSource: 'unconfirmed', explanation: '', reviewNote: '',
+            videoUrl: '', videoStatus: 'chua_quay'
           };
-        } else if (optMatch && currentQ) {
-          const optLetter = optMatch[1].toUpperCase();
-          let optText = optMatch[2].trim();
-          const optIdx = ['A', 'B', 'C', 'D'].indexOf(optLetter);
+          continue;
+        }
+        if (!currentQ) continue;
 
-          const lowerLine = line.toLowerCase();
-          const isBolded = boldLines.has(lowerLine) || Array.from(boldLines).some(b => b.includes(optText.toLowerCase()) && optText.length > 3);
-          if (optText.startsWith('*') || optText.endsWith('*') || line.startsWith('*') || isBolded) {
-            optText = optText.replace(/^\*+|\*+$/g, '').trim();
-            currentQ.correct = optIdx;
+        if (optMatch) {
+          const optionIndex = ['A','B','C','D'].indexOf(optMatch[1].toUpperCase());
+          const optionText = optMatch[2].trim();
+          const isBold = boldOptionLines.has(line.toLowerCase()) ||
+            Array.from(boldOptionLines).some(value => value.includes(optionText.toLowerCase()) && optionText.length > 3);
+          currentQ.options[optionIndex] = optionText.replace(/^\*+|\*+$/g, '').trim();
+          if (isBold && !currentQ.correctFromKey) {
+            currentQ.correct = optionIndex;
+            currentQ.answerSource = 'bold';
           }
-          currentQ.options[optIdx] = optText;
-        } else if (currentQ && currentQ.options.length === 0 && !/^(đáp án|bảng đáp án|hết)/i.test(line)) {
-          currentQ.text += ' ' + line;
-        } else if (currentQ && currentQ.options.length > 0 && !/^(đáp án|bảng đáp án|hết)/i.test(line)) {
-          // Nối tiếp nội dung đáp án nếu bị xuống dòng trong Word
-          const lastIdx = currentQ.options.length - 1;
-          if (currentQ.options[lastIdx] !== undefined) {
-            currentQ.options[lastIdx] += ' ' + line;
-          }
+          continue;
+        }
+
+        const explanationMatch = line.match(/^(?:giải thích(?:\s*chi\s*tiết)?|lời giải|hướng dẫn(?:\s*giải)?|căn cứ|trích dẫn|ghi chú)\s*[:：\-\.]\s*(.*)/i);
+        if (explanationMatch) {
+          currentQ.explanation = [currentQ.explanation, explanationMatch[1].trim()].filter(Boolean).join(' ');
+          continue;
+        }
+        if (currentQ.explanation) currentQ.explanation += ' ' + line;
+        else if (currentQ.options.filter(Boolean).length === 0) currentQ.text += ' ' + line;
+        else {
+          const lastIndex = currentQ.options.length - 1;
+          if (currentQ.options[lastIndex]) currentQ.options[lastIndex] += ' ' + line;
         }
       }
-
-      if (currentQ && currentQ.options.length >= 2) {
-        while (currentQ.options.length < 4) currentQ.options.push('Phương án khác');
-        parsed.push(currentQ);
-      }
-
+      finishQuestion();
       return parsed;
     }
 
@@ -2782,13 +2790,13 @@ function renderUI() {
                 <h2 class="text-lg font-bold text-red-800 flex items-center gap-2">
                   <i class="fa-solid fa-file-word text-blue-600"></i> Nhập Đề Từ File Word (.docx) — Gán ID xxxxxx
                 </h2>
-                <p class="text-xs text-gray-500 mt-1">Tự động nhận diện câu hỏi theo từng chương và gán <b>mã ID 6 chữ số thuần túy (xxxxxx)</b> cho từng câu.</p>
+                <p class="text-xs text-gray-500 mt-1">Tự động nhận diện câu hỏi, chương, đáp án in đậm / dòng “Đáp án đúng”, lời giải chi tiết và gán <b>mã ID 6 chữ số (xxxxxx)</b>.</p>
               </div>
 
               <label class="border-2 border-dashed border-red-300 hover:border-red-600 bg-red-50/40 rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition">
                 <i class="fa-solid fa-cloud-arrow-up text-4xl text-red-700 mb-2"></i>
                 <span class="font-bold text-sm text-gray-800">Bấm để chọn hoặc kéo thả nhiều tệp Word (.docx)</span>
-                <span class="text-xs text-gray-500 mt-1">Hệ thống tự nhận diện chương & sinh mã 6 chữ số (VD: 482910) cho mỗi câu hỏi</span>
+                <span class="text-xs text-gray-500 mt-1">Tự nhận diện câu hỏi + đáp án + giải thích trong Word; tự xếp chương và sinh mã 6 số</span>
                 <input type="file" accept=".docx" multiple onchange="handleWordUpload(event)" class="hidden">
               </label>
 
@@ -2828,6 +2836,12 @@ function renderUI() {
                               ${['A','B','C','D'][oIdx]}. ${op}
                             </div>
                           `).join('')}
+                        </div>
+                        <div class="rounded-lg border ${item.answerSource === 'unconfirmed' ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'} p-2">
+                          <div class="font-bold ${item.answerSource === 'unconfirmed' ? 'text-amber-800' : 'text-emerald-800'}">
+                            ${item.answerSource === 'unconfirmed' ? 'Chưa xác định được đáp án — cần kiểm tra' : `Đáp án nhận diện: ${['A','B','C','D'][item.correct]} (${item.answerSource === 'explicit' ? 'dòng đáp án trong Word' : 'phương án in đậm'})`}
+                          </div>
+                          ${item.explanation ? `<div class="mt-1 text-gray-700"><b>Giải thích:</b> ${item.explanation}</div>` : '<div class="mt-1 text-gray-500">Không nhận diện được phần giải thích trong file.</div>'}
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-gray-200">
@@ -4617,33 +4631,197 @@ function renderUI() {
       document.body.appendChild(modal);
     }
 
-    // 5. TÁCH GIẢI THÍCH / TRÍCH DẪN KHỎI ĐÁP ÁN KHI ĐỌC FILE WORD (.DOCX)
-    const _prevParseDocx = parseQuestionsFromDocx;
+    // 5. BẢN FIX CHUẨN: NHẬN DIỆN ĐỦ A-B-C-D + ĐÁP ÁN ĐÚNG + GIẢI THÍCH (KHÔNG BỊ TRỐNG)
     parseQuestionsFromDocx = function(htmlContent, rawText, subjectName, batchSoFar = []) {
-      const results = _prevParseDocx(htmlContent, rawText, subjectName, batchSoFar);
-      const expTriggerRegex = /(?:^|\s)(?:giải thích|hướng dẫn(?: giải)?|lời giải|hd|căn cứ|trích dẫn|ghi chú)\s*[:\-\.]\s*(.+)$/i;
+      const tempDiv = document.createElement('div');
+      tempDiv.innerHTML = htmlContent || '';
 
-      results.forEach(q => {
-        q.options = (q.options || []).map(opt => {
-          const m = opt.match(expTriggerRegex);
-          if (m) {
-            q.explanation = q.explanation ? `${q.explanation} ${m[1].trim()}` : m[1].trim();
-            return opt.replace(expTriggerRegex, '').trim();
-          }
-          return opt;
-        });
+      // 1) Thu thập text được IN ĐẬM / GẠCH CHÂN / TÔ MÀU / HIGHLIGHT từ HTML Word
+      const markedTexts = new Set();
+      tempDiv.querySelectorAll('strong, b, u, mark, span, font').forEach(el => {
+        const tag = el.tagName;
+        const style = (el.getAttribute('style') || '').toLowerCase();
+        const color = (el.getAttribute('color') || '').toLowerCase();
+        const isMarked =
+          ['STRONG', 'B', 'U', 'MARK'].includes(tag) ||
+          /color\s*:\s*(red|#[a-f0-9]{3,6}|rgb\((?!0,\s*0,\s*0))/i.test(style) ||
+          /background(-color)?\s*:\s*(?!transparent|none|white|#fff)/i.test(style) ||
+          (color && color !== 'black' && color !== '#000000');
 
-        if (!q.explanation && q.options.length === 4) {
-          const minLen = Math.min(...q.options.map(o => o.length));
-          q.options.forEach((opt, idx) => {
-            if (opt.length > 75 && opt.length > minLen * 3 && /[:“"']/.test(opt)) {
-              q.explanation = opt;
-              q.correct = idx;
-            }
-          });
+        if (isMarked) {
+          const t = el.textContent.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+          if (t.length >= 1) markedTexts.add(t);
         }
       });
-      return results;
+
+      // 2) Rút trích văn bản theo ĐÚNG THỨ TỰ từ HTML (bao gồm cả <table>)
+      const orderedLines = [];
+      tempDiv.querySelectorAll('p, li, td').forEach(el => {
+        if (el.tagName === 'TD' && el.querySelector('p')) return;
+        const t = el.textContent.replace(/\u00A0/g, ' ').trim();
+        if (t) orderedLines.push(t);
+      });
+
+      const baseText = orderedLines.length > 0 ? orderedLines.join('\n') : (rawText || '');
+
+      // 3) Chuẩn hóa & tách riêng dòng cho A/B/C/D, Đáp án đúng, Giải thích
+      const normalizedRaw = baseText
+        .replace(/\u00A0/g, ' ')
+        .replace(/\r\n/g, '\n')
+        // Tách A. B. C. D. nếu nằm liền trên cùng dòng
+        .replace(/([;\?\!\.\)\t]|\s{2,})\s*([\*\(\[]?\s*[A-D]\s*[\.\:\)\]])(?=\s)/g, '$1\n$2')
+        // Tách "Đáp án:" / "Giải thích:" nếu dính liền cuối phương án
+        .replace(/(\S)\s+((?:đáp\s*án(?:\s*đúng)?|chọn|key|💡\s*|giải\s*thích(?:\s*chi\s*tiết)?|lời\s*giải|hướng\s*dẫn(?:\s*giải)?|căn\s*cứ|trích\s*dẫn|ghi\s*chú)\s*[:\-\.]?)\s+/gi, '$1\n$2 ');
+
+      const lines = normalizedRaw.split('\n').map(l => l.trim()).filter(Boolean);
+      const subjectChapters = [];
+      myAppState.roadmaps.filter(r => r.subject === subjectName).forEach(r => {
+        if (r.chapters) subjectChapters.push(...r.chapters);
+      });
+
+      let activeHeadingChapter = subjectChapters[0] || 'Chương 1: Nhập môn';
+      const romanMap = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9 };
+
+      // 4) Quét trước Bảng đáp án (nếu có ở cuối file)
+      const answerKeyMap = {};
+      const keyRegex = /(?:câu\s*)?(\d+)\s*[\.\-\:\)\s]+\s*([A-D])\b/gi;
+      lines.forEach(line => {
+        if (/bảng đáp án/i.test(line) || (line.match(keyRegex) && line.match(keyRegex).length >= 3)) {
+          let m;
+          while ((m = keyRegex.exec(line)) !== null) {
+            answerKeyMap[parseInt(m[1], 10)] = ['A', 'B', 'C', 'D'].indexOf(m[2].toUpperCase());
+          }
+        }
+      });
+
+      const parsed = [];
+      let currentQ = null;
+      const letters = ['A', 'B', 'C', 'D'];
+      const ansKeyRegex = /^(?:đáp\s*án(?:\s*đúng)?|đa\s*đúng|chọn|key)\s*[:\-\.]?\s*([A-D])(?:\b|[\.\:\)\]])/i;
+      const expStartRegex = /^(?:💡\s*)?(?:giải\s*thích(?:\s*chi\s*tiết)?|hướng\s*dẫn(?:\s*giải)?|lời\s*giải|căn\s*cứ|trích\s*dẫn|ghi\s*chú)\s*[:\-\.]\s*(.*)/i;
+
+      const finalizeQuestion = (q) => {
+        if (!q) return;
+        // Đảm bảo mảng options luôn đủ 4 phần tử A, B, C, D không bị undefined/sparse
+        const fixedOpts = [0, 1, 2, 3].map(i => (q.options[i] || '').toString().trim());
+        const nonEmptyCount = fixedOpts.filter(Boolean).length;
+        if (nonEmptyCount < 2) return;
+        q.options = fixedOpts.map(o => o || 'Chưa có nội dung phương án');
+        parsed.push(q);
+      };
+
+      for (const line of lines) {
+        if (/^(ngân hàng câu hỏi|theo ma trận đề|kiểm tra giữa kì|kiểm tra cuối kì|link website)/i.test(line)) {
+          continue;
+        }
+
+        const chapHeaderMatch = line.match(/^chương\s*([1-9]|I{1,3}|IV|V|VI{0,3}|IX)\b/i);
+        if (chapHeaderMatch && line.length < 180) {
+          const rawIdx = chapHeaderMatch[1].toUpperCase();
+          const idx = (romanMap[rawIdx] || parseInt(rawIdx, 10)) - 1;
+          activeHeadingChapter = subjectChapters[idx] ? subjectChapters[idx] : line;
+          continue;
+        }
+
+        const optMatch = line.match(/^[\*\(\[]?\s*([a-dA-D])\s*[\.\:\)\]]\s*(.+)/);
+        const qMatch = !optMatch ? line.match(/^(?:câu\s*(?:hỏi\s*)?)?(\d+)\s*[\.\:\)\-]\s*(.+)/i) : null;
+
+        if (qMatch) {
+          finalizeQuestion(currentQ);
+          const qNum = parseInt(qMatch[1], 10);
+          const qText = qMatch[2].trim();
+          currentQ = {
+            tempId: 'imp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            code6: generateUnique6DigitCode([...batchSoFar, ...parsed]),
+            qNum,
+            subject: subjectName,
+            chapter: activeHeadingChapter || detectChapterAutomatically(qText, activeHeadingChapter, subjectName),
+            text: qText,
+            options: ['', '', '', ''],
+            correct: answerKeyMap[qNum] !== undefined ? answerKeyMap[qNum] : 0,
+            correctFromKey: answerKeyMap[qNum] !== undefined,
+            explanation: '',
+            reviewNote: '',
+            videoUrl: '',
+            videoStatus: 'chua_quay'
+          };
+        } else if (optMatch && currentQ && !currentQ.explanation) {
+          const optIdx = letters.indexOf(optMatch[1].toUpperCase());
+          let optText = optMatch[2].trim();
+
+          // Kiểm tra dấu *, [x], (đúng)
+          if (/^\*|\*$|\[x\]|\(đúng\)/i.test(optText) || line.startsWith('*')) {
+            optText = optText.replace(/^\*+|\*+$|\[x\]|\(đúng\)/gi, '').trim();
+            if (!currentQ.correctFromKey) currentQ.correct = optIdx;
+          } else if (!currentQ.correctFromKey) {
+            const lowerOpt = optText.toLowerCase();
+            const lowerLetter = letters[optIdx].toLowerCase();
+            const isMarked =
+              markedTexts.has(lowerOpt) ||
+              markedTexts.has(`${lowerLetter}. ${lowerOpt}`) ||
+              Array.from(markedTexts).some(mt => mt.length >= 4 && lowerOpt.includes(mt));
+            if (isMarked) currentQ.correct = optIdx;
+          }
+
+          currentQ.options[optIdx] = optText;
+        } else if (currentQ && ansKeyRegex.test(line)) {
+          const mKey = line.match(ansKeyRegex);
+          if (mKey && mKey[1]) {
+            currentQ.correct = letters.indexOf(mKey[1].toUpperCase());
+            currentQ.correctFromKey = true;
+          }
+        } else if (currentQ && expStartRegex.test(line)) {
+          const expText = line.replace(expStartRegex, '$1').trim();
+          currentQ.explanation = currentQ.explanation ? (currentQ.explanation + ' ' + expText) : expText;
+        } else if (currentQ && currentQ.explanation) {
+          currentQ.explanation += ' ' + line;
+        } else if (currentQ && !currentQ.options.some(Boolean) && !/^(đáp án|bảng đáp án|hết)/i.test(line)) {
+          currentQ.text += ' ' + line;
+        } else if (currentQ && currentQ.options.some(Boolean) && !/^(đáp án|bảng đáp án|hết)/i.test(line)) {
+          // Nối tiếp dòng vào phương án gần nhất đã có nội dung
+          for (let i = 3; i >= 0; i--) {
+            if (currentQ.options[i]) {
+              currentQ.options[i] += ' ' + line;
+              break;
+            }
+          }
+        }
+      }
+
+      finalizeQuestion(currentQ);
+
+      // 5) ƯU TIÊN ĐỌC TRỰC TIẾP CÁC Ô BẢNG ĐÁP ÁN/GIẢI THÍCH TRONG WORD.
+      // Nhiều file Word lưu đáp án trong bảng 1 ô riêng, không nằm cùng luồng đoạn văn với câu hỏi.
+      const answerExplanationRecords = [];
+      tempDiv.querySelectorAll('td').forEach(cell => {
+        const cellText = (cell.innerText || cell.textContent || '')
+          .replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!/(?:đáp\s*án\s*đúng|giải\s*thích(?:\s*chi\s*tiết)?)/i.test(cellText)) return;
+        const answerMatch = cellText.match(/đáp\s*án\s*đúng\s*[:：]?\s*([a-d])(?:\s*[.\):\]\-])?/i);
+        const explanationMatch = cellText.match(/giải\s*thích(?:\s*chi\s*tiết)?\s*[:：]\s*(.*)$/i);
+        answerExplanationRecords.push({
+          correct: answerMatch ? letters.indexOf(answerMatch[1].toUpperCase()) : -1,
+          explanation: explanationMatch ? explanationMatch[1].trim() : ''
+        });
+      });
+
+      // Các bảng trong bộ tài liệu được sắp theo đúng thứ tự câu hỏi.
+      answerExplanationRecords.forEach((record, index) => {
+        const q = parsed[index];
+        if (!q) return;
+        if (record.correct >= 0) {
+          q.correct = record.correct;
+          q.correctFromKey = true;
+          q.answerSource = 'word-table';
+        }
+        if (record.explanation) q.explanation = record.explanation;
+      });
+
+      // Ghi nhận rõ câu nào chưa tìm thấy đáp án tường minh để phần xem trước cảnh báo đúng.
+      parsed.forEach(q => {
+        if (!q.answerSource) q.answerSource = q.correctFromKey ? 'answer-key' : 'unconfirmed';
+      });
+      return parsed;
     };
 
     // 6. GIẢI THÍCH AI ĐẦY ĐỦ 4 PHƯƠNG ÁN + ĐỌC GIỌNG NÓI TIẾNG VIỆT + LƯU GIẢI THÍCH + SỬA CÂU HỎI
@@ -4847,10 +5025,16 @@ function renderUI() {
           const metaBox = noteInput.closest('.bg-white.p-3');
           if (metaBox) {
             const expBox = document.createElement('div');
-            expBox.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50/75 space-y-1 text-xs';
+            expBox.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50/75 space-y-2 text-xs';
             expBox.innerHTML = `
-              <label class="block font-bold text-emerald-900"><i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i> Giải thích đáp án & Trích dẫn giáo trình:</label>
-              <textarea id="q_exp_${q.id}" rows="2" placeholder="Nhập giải thích chi tiết hoặc trích dẫn giáo trình..." class="w-full p-2 border border-emerald-200 rounded-lg bg-white text-gray-800 outline-none focus:ring-2 focus:ring-emerald-500">${q.explanation || ''}</textarea>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="font-bold text-red-800"><i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i> Đáp án đúng:</label>
+                <select onchange="quickChangeCorrectOption('${q.id}', parseInt(this.value, 10))" class="p-1 border border-emerald-400 rounded-lg bg-white font-bold text-emerald-900 outline-none">
+                  ${['A', 'B', 'C', 'D'].map((lbl, oIdx) => `<option value="${oIdx}" ${q.correct === oIdx ? 'selected' : ''}>Đáp án ${lbl}</option>`).join('')}
+                </select>
+              </div>
+              <label class="block font-bold text-emerald-900"><i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i> Giải thích chi tiết:</label>
+              <textarea id="q_exp_${q.id}" rows="2" placeholder="Nhập giải thích chi tiết..." class="w-full p-2 border border-emerald-200 rounded-lg bg-white text-gray-800 outline-none focus:ring-2 focus:ring-emerald-500">${q.explanation || ''}</textarea>
             `;
             metaBox.parentNode.insertBefore(expBox, metaBox);
             const saveBtn = metaBox.querySelector('button[onclick^="saveQuestionNoteAndVideo"]');
@@ -4859,7 +5043,7 @@ function renderUI() {
         });
       }
 
-      // Nâng cấp màn hình Nhập Word (.docx)
+      // Nâng cấp màn hình Nhập Word (.docx) - Fix lệch idx & escape ký tự HTML
       if (myAppState.view === 'word_import' && Array.isArray(myAppState.parsedPreview)) {
         document.querySelectorAll('input[oninput^="myAppState.parsedPreview["]').forEach(inp => {
           const m = inp.getAttribute('oninput').match(/parsedPreview\[(\d+)\]\.reviewNote/);
@@ -4867,15 +5051,26 @@ function renderUI() {
           const idx = parseInt(m[1], 10);
           const item = myAppState.parsedPreview[idx];
           const gridWrap = inp.closest('.grid');
-          if (!item || !gridWrap || gridWrap.dataset.expAdded === '1') return;
-          gridWrap.dataset.expAdded = '1';
+          if (!item || !gridWrap) return;
+
+          const oldExp = gridWrap.querySelector('.exp-preview-wrapper');
+          if (oldExp) oldExp.remove();
 
           const expDiv = document.createElement('div');
-          expDiv.className = 'sm:col-span-2';
+          expDiv.className = 'sm:col-span-2 exp-preview-wrapper';
           expDiv.innerHTML = `
-            <label class="block text-[10px] font-bold text-emerald-800 mb-0.5"><i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i> Giải thích đáp án (tự tách từ Word hoặc nhập thêm):</label>
-            <input type="text" value="${(item.explanation || '').replace(/"/g, '&quot;')}" oninput="myAppState.parsedPreview[${idx}].explanation = this.value" placeholder="Nhập giải thích chi tiết..." class="w-full p-1.5 border border-emerald-300 rounded-lg bg-emerald-50/40 focus:bg-white text-[11px] outline-none">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="text-[10px] font-bold text-red-800"><i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i> Chọn đáp án đúng từ file Word:</label>
+                <select onchange="myAppState.parsedPreview[${idx}].correct = parseInt(this.value, 10); renderUI();" class="p-1 border border-emerald-400 rounded-lg bg-emerald-50 font-bold text-emerald-900 text-[11px] outline-none">
+                  ${['A', 'B', 'C', 'D'].map((lbl, oIdx) => `<option value="${oIdx}" ${item.correct === oIdx ? 'selected' : ''}>Đáp án ${lbl}</option>`).join('')}
+                </select>
+              </div>
+              <label class="block text-[10px] font-bold text-emerald-800 mb-0.5"><i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i> Giải thích chi tiết:</label>
+              <textarea rows="2" oninput="myAppState.parsedPreview[${idx}].explanation = this.value" placeholder="Nhập giải thích chi tiết..." class="w-full p-1.5 border border-emerald-300 rounded-lg bg-emerald-50/40 focus:bg-white text-[11px] outline-none"></textarea>
+            </div>
           `;
+          expDiv.querySelector('textarea').value = item.explanation || '';
           gridWrap.prepend(expDiv);
         });
       }
@@ -5530,8 +5725,12 @@ Hãy đưa ra nhận xét chi tiết điểm mạnh, điểm yếu và lộ trì
 
         exam.startTime = parsedStart;
         exam.endTime = parsedEnd;
-        if (typeof saveAllToFirebaseAndLocal === 'function') saveAllToFirebaseAndLocal();
-        else localStorage.setItem('oukthp_state_v5', JSON.stringify(myAppState));
+        if (!String(exam.id).startsWith('demo_')) {
+          db.ref(DB_ROOT + '/exams/' + exam.id).update({
+            startTime: parsedStart,
+            endTime: parsedEnd
+          });
+        }
         alert('✅ Đã lưu thời gian giao bài kiểm tra!');
         renderUI();
       };
