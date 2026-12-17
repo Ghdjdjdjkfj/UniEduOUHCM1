@@ -5638,6 +5638,181 @@ Hãy đưa ra nhận xét chi tiết điểm mạnh, điểm yếu và lộ trì
       };
     })();
 
+    // =========================================================================
+    // BẢN NÂNG CẤP V5.6: XÓA TỪNG CÂU, XÓA FULL BỘ NGÂN HÀNG & NHẬN DIỆN AI THÔNG MINH
+    // =========================================================================
+    window.deleteSingleQuestionFromBank = function(qId) {
+      if (!myAppState.currentUser || myAppState.currentUser.role !== 'admin') {
+        alert('⛔ Chỉ Giảng viên (Admin) mới có quyền xóa câu hỏi!');
+        return;
+      }
+      const q = (myAppState.questions || []).find(item => item.id === qId);
+      if (!q) return;
+      if (!confirm(`Bạn có chắc chắn muốn XÓA câu hỏi ID ${q.code6 || ''} này khỏi ngân hàng không?`)) return;
+
+      if (qId.startsWith('q_cnxh_')) {
+        let deletedSamples = JSON.parse(localStorage.getItem('oukthp_deleted_samples') || '[]');
+        if (!deletedSamples.includes(qId)) deletedSamples.push(qId);
+        localStorage.setItem('oukthp_deleted_samples', JSON.stringify(deletedSamples));
+        myAppState.questions = myAppState.questions.filter(item => item.id !== qId);
+        renderUI();
+      } else {
+        db.ref(DB_ROOT + '/questions/' + qId).remove(() => {
+          myAppState.questions = myAppState.questions.filter(item => item.id !== qId);
+          renderUI();
+        });
+      }
+    };
+
+    window.deleteAllQuestionsInBank = function() {
+      if (!myAppState.currentUser || myAppState.currentUser.role !== 'admin') {
+        alert('⛔ Chỉ Giảng viên (Admin) mới có quyền xóa toàn bộ ngân hàng câu hỏi!');
+        return;
+      }
+      const currentSub = myAppState.selectedSubject;
+      const choice = confirm(
+        `⚠️ CẢNH BÁO XÓA HÀNG LOẠT!\n\n` +
+        `• Bấm [OK] để XÓA TOÀN BỘ câu hỏi của môn "${currentSub}" (và câu mẫu của môn này).\n` +
+        `• Bấm [Hủy] nếu bạn không muốn xóa.`
+      );
+      if (!choice) return;
+
+      const confirmText = prompt(`Nhập chính xác chữ "XOA" để xác nhận xóa sạch ngân hàng câu hỏi môn "${currentSub}":`);
+      if (confirmText !== 'XOA') {
+        alert('Đã hủy thao tác xóa!');
+        return;
+      }
+
+      const toDelete = (myAppState.questions || []).filter(q => q.subject === currentSub);
+      let deletedSamples = JSON.parse(localStorage.getItem('oukthp_deleted_samples') || '[]');
+
+      toDelete.forEach(q => {
+        if (q.id.startsWith('q_cnxh_')) {
+          if (!deletedSamples.includes(q.id)) deletedSamples.push(q.id);
+        } else {
+          db.ref(DB_ROOT + '/questions/' + q.id).remove();
+        }
+      });
+
+      localStorage.setItem('oukthp_deleted_samples', JSON.stringify(deletedSamples));
+      myAppState.questions = myAppState.questions.filter(q => q.subject !== currentSub);
+      alert(`✅ Đã xóa sạch ${toDelete.length} câu hỏi trong ngân hàng môn "${currentSub}"!`);
+      renderUI();
+    };
+
+    // Nhận diện AI thông minh: Tự động phân loại chương, gợi ý đáp án đúng & giải thích nhanh bằng AI / Từ khóa thông minh
+    window.smartAiAutoClassifyAndExplain = async function() {
+      if (!myAppState.currentUser || myAppState.currentUser.role !== 'admin') {
+        alert('⛔ Chỉ Giảng viên (Admin) mới sử dụng được tính năng AI tự động phân loại ngân hàng!');
+        return;
+      }
+      const subQuestions = (myAppState.questions || []).filter(q => q.subject === myAppState.selectedSubject);
+      if (subQuestions.length === 0) {
+        alert('Ngân hàng câu hỏi hiện đang trống!');
+        return;
+      }
+
+      const subjectChapters = [];
+      myAppState.roadmaps.filter(r => r.subject === myAppState.selectedSubject).forEach(r => {
+        if (r.chapters) subjectChapters.push(...r.chapters);
+      });
+
+      let updatedCount = 0;
+      const savedKey = localStorage.getItem('oukthp_gemini_key');
+
+      // Chế độ 1: Phân loại thông minh bằng từ khóa + ngữ nghĩa cục bộ cho toàn bộ câu hỏi
+      subQuestions.forEach(q => {
+        const smartChap = detectChapterAutomatically(q.text + ' ' + (q.options || []).join(' '), q.chapter, myAppState.selectedSubject);
+        let needsUpdate = false;
+        const updates = {};
+
+        if (smartChap && smartChap !== q.chapter) {
+          updates.chapter = smartChap;
+          needsUpdate = true;
+        }
+        if (!q.explanation || q.explanation.trim().length < 5) {
+          const letters = ['A', 'B', 'C', 'D'];
+          const correctText = (q.options || [])[q.correct] || '';
+          updates.explanation = `[AI gợi ý] Thuộc ${smartChap || q.chapter}. Đáp án đúng là ${letters[q.correct]}: "${correctText}".`;
+          needsUpdate = true;
+        }
+
+        if (needsUpdate) {
+          updatedCount++;
+          if (q.id.startsWith('q_cnxh_')) {
+            myAppState.localQuestionMeta[q.id] = { ...(myAppState.localQuestionMeta[q.id] || {}), ...updates };
+            Object.assign(q, updates);
+          } else {
+            db.ref(DB_ROOT + '/questions/' + q.id).update(updates);
+          }
+        }
+      });
+      localStorage.setItem('oukthp_sample_q_meta', JSON.stringify(myAppState.localQuestionMeta));
+
+      if (savedKey) {
+        alert(`🤖 AI Thông Minh đã tự động rà soát ${subQuestions.length} câu hỏi, cập nhật phân loại chương & gợi ý giải thích cho ${updatedCount} câu!
+
+Mẹo: Bạn đã gắn Gemini API Key, có thể bấm "Giải thích AI" trên từng câu để phân tích chuyên sâu.`);
+      } else {
+        alert(`🤖 Nhận diện AI Thông Minh hoàn tất!
+• Đã quét: ${subQuestions.length} câu hỏi
+• Đã tự động xếp lại chương & bổ sung gợi ý giải thích cho: ${updatedCount} câu.`);
+      }
+      renderUI();
+    };
+
+    // Lọc bỏ các câu hỏi mẫu đã bị Admin xóa khi đồng bộ dữ liệu
+    const _prevRenderV56 = renderUI;
+    renderUI = function() {
+      const deletedSamples = JSON.parse(localStorage.getItem('oukthp_deleted_samples') || '[]');
+      if (deletedSamples.length > 0 && Array.isArray(myAppState.questions)) {
+        myAppState.questions = myAppState.questions.filter(q => !deletedSamples.includes(q.id));
+      }
+
+      _prevRenderV56();
+
+      // Chỉ Admin mới thấy nút Xóa từng câu, Xóa Full bộ & AI Thông Minh
+      if (myAppState.currentUser && myAppState.currentUser.role === 'admin' && myAppState.view === 'question_bank') {
+        // 1. Thêm nút "Nhận diện AI" và "Xóa FULL bộ" lên thanh công cụ Ngân hàng câu hỏi
+        const exportJsonBtn = document.querySelector('button[onclick="exportQuestionBank()"]');
+        if (exportJsonBtn && !document.getElementById('btnSmartAiBank')) {
+          const aiBtn = document.createElement('button');
+          aiBtn.id = 'btnSmartAiBank';
+          aiBtn.onclick = smartAiAutoClassifyAndExplain;
+          aiBtn.className = 'bg-purple-700 hover:bg-purple-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm flex items-center gap-1';
+          aiBtn.innerHTML = '<i class="fa-solid fa-brain"></i> Nhận diện AI';
+          exportJsonBtn.parentElement.insertBefore(aiBtn, exportJsonBtn);
+        }
+        if (exportJsonBtn && !document.getElementById('btnDeleteAllBank')) {
+          const delAllBtn = document.createElement('button');
+          delAllBtn.id = 'btnDeleteAllBank';
+          delAllBtn.onclick = deleteAllQuestionsInBank;
+          delAllBtn.className = 'bg-red-700 hover:bg-red-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm flex items-center gap-1';
+          delAllBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i> Xóa Full Bộ';
+          exportJsonBtn.parentElement.appendChild(delAllBtn);
+        }
+
+        // 2. Thêm nút "Xóa" cho từng câu hỏi trong Ngân hàng câu hỏi
+        document.querySelectorAll('[id^="q_note_"]').forEach(noteInput => {
+          const qId = noteInput.id.replace('q_note_', '');
+          const card = noteInput.closest('.rounded-2xl');
+          if (!card || card.querySelector('.btn-del-single-q')) return;
+
+          const topActionsBar = card.querySelector('button[onclick^="askAIExplainFullById"]')?.parentElement
+            || card.querySelector('button[onclick^="askAIExplainQuestion"]')?.parentElement;
+          if (topActionsBar) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.onclick = () => deleteSingleQuestionFromBank(qId);
+            delBtn.className = 'btn-del-single-q px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold shadow-sm flex items-center gap-1';
+            delBtn.title = 'Xóa câu hỏi này';
+            delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i> Xóa';
+            topActionsBar.appendChild(delBtn);
+          }
+        });
+      }
+    };
+
     bootApp();
   </script>
 </body>
